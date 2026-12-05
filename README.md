@@ -46,6 +46,20 @@ REBUILD_COMMIT=abc1234567abc1234567abc1234567abc1234567
 
 Key=value, mirroring `/etc/os-release`. Consumers `. /etc/nixos-host-info` and read the variables. The file is `environment.etc`-managed (store symlink), so tampering reverts on next `ls`. Fields are derived from existing `my.host.role` / `my.desktop.*.enable` / `inputs.self` — adding a host requires no edits here; the artifact appears on first rebuild. `REBUILD_COMMIT` carries a `-dirty` suffix when the working tree wasn't clean at build time.
 
+`FLAKE_TARGET` is the **NixOS** flake attr (`nixctl switch` runs `nixos-rebuild --flake <repo>#<FLAKE_TARGET>`). It is not a Home Manager profile name, except on hosts where those happen to be the same string (`pleiades`).
+
+`HOME_MANAGER_TARGET` is optional. When set (`my.host.homeManagerTarget`), `homectl` from nix-home-manager deploys that `homeConfigurations` attr and ignores hostname/role inference. Leave it unset on pets whose hostname is itself a homeConfiguration.
+
+Incus guests (`guests/base.nix`) do not import `modules/system-info`: their hostname is assigned at launch, so the guest file is only
+
+```
+ROLE=server
+DESKTOP_ENVIRONMENT=none
+HOME_MANAGER_TARGET=linux-x86
+```
+
+`linux-x86` is the headless CLI profile. Override `my.host.homeManagerTarget` on a breed that needs a different one. Do not put the Home Manager name in `FLAKE_TARGET`.
+
 `REBUILD_DATE` is intentionally **not** in the file — `nixctl info` computes it from the mtime of `/nix/var/nix/profiles/system` (the persistent profile symlink NixOS already maintains per generation), so we don't have to fight `environment.etc`'s build-time purity.
 
 ### `nixctl`

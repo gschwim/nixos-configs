@@ -4,10 +4,12 @@
 # symlink, tampering reverts on next `ls`). All fields are build-time-known:
 #
 #   HOSTNAME              networking.hostName
-#   FLAKE_TARGET          same as HOSTNAME (our flake.nix convention)
+#   FLAKE_TARGET          same as HOSTNAME (NixOS flake attr for nixctl)
 #   ROLE                  my.host.role
 #   DESKTOP_ENVIRONMENT   derived from my.desktop.*.enable
 #   REBUILD_COMMIT        inputs.self.dirtyRev / .rev / "unknown"
+#   HOME_MANAGER_TARGET   my.host.homeManagerTarget, only when set
+#                         (homectl; not the NixOS attr — see host.nix)
 #
 # REBUILD_DATE is NOT stored in the file — it's computed from the mtime of
 # /nix/var/nix/profiles/system by the `nixctl info` helper. That symlink
@@ -18,6 +20,7 @@
 let
   hostName = config.networking.hostName;
   role     = config.my.host.role;
+  hmTarget = config.my.host.homeManagerTarget;
 
   desktopEnv =
     if config.my.desktop.gnome.enable then "gnome"
@@ -47,6 +50,8 @@ in {
     ROLE=${role}
     DESKTOP_ENVIRONMENT=${desktopEnv}
     REBUILD_COMMIT=${rebuildCommit}
+  '' + lib.optionalString (hmTarget != null) ''
+    HOME_MANAGER_TARGET=${hmTarget}
   '';
 
   environment.systemPackages = [ nixctl ];
