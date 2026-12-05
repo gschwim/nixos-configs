@@ -48,7 +48,7 @@ Key=value, mirroring `/etc/os-release`. Consumers `. /etc/nixos-host-info` and r
 
 `FLAKE_TARGET` is the **NixOS** flake attr (`nixctl switch` runs `nixos-rebuild --flake <repo>#<FLAKE_TARGET>`). It is not a Home Manager profile name, except on hosts where those happen to be the same string (`pleiades`). `hmctl` uses it only in that case. Otherwise it uses a hostname match, a graphical `DESKTOP_ENVIRONMENT`, or `ROLE=server`.
 
-Incus guests import the same `modules/system-info`, with `my.host.role = "server"` and both desktop enables left off, so the file has `ROLE=server` and `DESKTOP_ENVIRONMENT=none` plus `HOSTNAME` / `FLAKE_TARGET` from `networking.hostName`. web01 sets that to `web01`. The generic `guest` image does not, so its file says `nixos` even if cloud-init assigned another name at launch.
+Incus guests import the same `modules/system-info`, with `my.host.role = "server"` and both desktop enables left off, so the file has `ROLE=server` and `DESKTOP_ENVIRONMENT=none` plus `HOSTNAME` / `FLAKE_TARGET` from `networking.hostName`. web01 sets that to `web01`. grokhq01 sets it to `grokhq01`. grokhq01 runs GNOME and xrdp from `guests/workloads/grokhq01/desktop.nix` and does not set `my.desktop.gnome.enable`, so `DESKTOP_ENVIRONMENT` stays `none` and hmctl still selects the headless `linux-x86` profile. The generic `guest` image does not set `hostName`, so its file says `nixos` even if cloud-init assigned another name at launch.
 
 `hmctl` fails when `ROLE` is unset and nothing else matches. The first-login zsh prompt prints that error and only runs `hmctl switch --fallback` if you answer yes.
 

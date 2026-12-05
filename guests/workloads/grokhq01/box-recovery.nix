@@ -1,0 +1,120 @@
+# Box recovery for grokbot-box (the Grok Bot agent box). Added 2026-10-21 per Greg.
+# - box-recovery     : sendreceive, small "source of truth" kit (box-selfheal, /etc canonicals, crontab block, apt list, README)
+# - box-home / box-workspace : box is sendonly, grokhq01 receiveonly = near-continuous replica of /home/box and /workspace
+# - hourly hardlink snapshots of the replica into /srv/box-snapshots (48 hourly / 30 daily / 12 monthly)
+# NOTE: the box's current device (4ZCAABX, since 2026-10-17) was only added at runtime before; it is declared here and
+# appended (list merge) to the existing GS folder's device list so a rebuild keeps GS exactly as it runs now.
+# The GS folder definition itself in grokhq01-syncthing.nix is unchanged.
+{ pkgs, lib, ... }:
+let
+  box2 = "4ZCAABX-TQRGVHE-F2KAU2C-3PMDSEH-LLJNZDT-V4QN4EY-QSMOBFG-5D5MVQS";
+  replicaVersioning = { type = "staggered"; params = { cleanInterval = "3600"; maxAge = "604800"; }; };  # 7 days (was 14; hourly box-snapshots already keep history)
+  # 2026-11-06 (grokhq01 hit 100% disk): excludes for reinstallable/cache churn, 12 hourly / 7 daily /
+  # 4 weekly retention, and a free-space floor (prune oldest, keep >= 3) so / can never wedge again.
+  snapExcludes = [
+    ".stversions/" ".syncthing.*.tmp" "~syncthing~*.tmp"
+    "__pycache__/" ".pytest_cache/" ".mypy_cache/" ".ruff_cache/" ".uv/" "node_modules/"
+    "/box-replica/workspace/.venv*/" "/box-replica/workspace/venv/" "/box-replica/workspace/venv-*/" ".venv/"
+    "/box-replica/workspace/blender-app/"
+    "/box-replica/home/.npm/" "/box-replica/home/.cache/" "/box-replica/home/.local/venv-*/" "/box-replica/home/.local/opt/*.tar.xz"
+    "uv/cache/" "pip/cache/"
+  ] ++ lib.concatMap (d: [ "/box-replica/home/chrome-profile/**/${d}" "/box-replica/home/.config/google-chrome*/**/${d}" ]) [
+    "Cache/" "Code Cache/" "GPUCache/" "DawnGraphiteCache/" "DawnWebGPUCache/" "DawnCache/" "GraphiteDawnCache/"
+    "ShaderCache/" "GrShaderCache/" "CacheStorage/" "ScriptCache/" "OptimizationGuide*/" "optimization_guide_model_store/"
+    "BrowserMetrics*" "Crashpad/" "component_crx_cache/" "extensions_crx_cache/"
+  ];
+  excludeArgs = lib.concatMapStringsSep " " (p: "--exclude=${lib.escapeShellArg p}") snapExcludes;
+  snapScript = pkgs.writeShellScript "box-snapshot" ''
+    set -eu
+    export PATH=${lib.makeBinPath [ pkgs.rsync pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.gawk pkgs.util-linux ]}
+    exec 9>/run/box-snapshot.lock; flock -n 9 || exit 0
+    SRC=/srv/sync; DST=/srv/box-snapshots
+    MIN_FREE_KB=$((8*1024*1024)); MIN_KEEP=3
+    install -d -m 0700 "$DST"
+    snaps(){ ls -1 "$DST" | grep -E '^20[0-9]{6}-[0-9]{4}$' | sort; }
+    freekb(){ df -Pk "$DST" | awk 'NR==2{print $4}'; }
+    floor(){ # delete oldest snapshots while free < 8 GB, always keeping the newest $MIN_KEEP
+      while [ "$(freekb)" -lt "$MIN_FREE_KB" ] && [ "$(snaps | wc -l)" -gt "$MIN_KEEP" ]; do
+        o=$(snaps | head -1); echo "box-snapshot: free $(( $(freekb)/1024 )) MB < 8 GB, pruning oldest $o"; rm -rf "''${DST:?}/$o"; done; }
+    now=$(date +%Y%m%d-%H%M)
+    prev=$(snaps | tail -1 || true); [ -n "$prev" ] && prev="$DST/$prev"
+    tmp="$DST/.inprogress-$now"; rm -rf "$DST"/.inprogress-*
+    trap 'rm -rf "$tmp"' EXIT   # never leave a half-written snapshot behind (e.g. on ENOSPC)
+    floor
+    rc=0
+    rsync -a --delete --delete-excluded --numeric-ids ''${prev:+--link-dest="$prev"} \
+      ${excludeArgs} "$SRC/box-replica" "$SRC/box-recovery" "$tmp/" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 24 ] || exit "$rc"   # 24 = files vanished mid-copy (live replica): fine
+    mv "$tmp" "$DST/$now"; trap - EXIT; ln -sfn "$now" "$DST/latest"
+    # retention: newest per hour (12), per day (7), per ISO week (4)
+    keep=$( { snaps | sort -r | awk '{h=substr($0,1,11); if(!(h in s)){s[h]=1; if(++n<=12) print}}';
+              snaps | sort -r | awk '{d=substr($0,1,8); if(!(d in s)){s[d]=1; if(++n<=7) print}}';
+              for x in $(snaps | sort -r); do echo "$(date -d "''${x%-*}" +%G%V) $x"; done | awk '{if(!($1 in s)){s[$1]=1; if(++n<=4) print $2}}'; } | sort -u)
+    for s in $(snaps); do echo "$keep" | grep -qx "$s" || rm -rf "''${DST:?}/$s"; done
+    floor
+    echo "box-snapshot: $now ok; $(snaps | wc -l) snapshots kept; free $(( $(freekb)/1024/1024 )) GB"
+  '';
+in {
+  services.syncthing.settings = {
+    devices."grokbot-box-20261017" = { id = box2; addresses = [ "tcp://100.117.227.54:22000" ]; };
+    folders."eztts-z9exd".devices = [ "grokbot-box-20261017" ];   # list-merge: keeps the runtime GS device set
+    folders."box-recovery" = {
+      label = "box-recovery"; path = "/srv/sync/box-recovery"; type = "sendreceive";
+      devices = [ "grokbot-box-20261017" ]; ignorePerms = false;
+      fsWatcherEnabled = true; fsWatcherDelayS = 1;
+      versioning = { type = "staggered"; params = { cleanInterval = "3600"; maxAge = "7776000"; }; };
+    };
+    folders."box-home" = {
+      label = "box-home (replica of grokbot-box /home/box)"; path = "/srv/sync/box-replica/home"; type = "receiveonly";
+      devices = [ "grokbot-box-20261017" ]; ignorePerms = false; fsWatcherEnabled = true; fsWatcherDelayS = 1;
+      order = "newestFirst";   # newest writes land first (lowest RPO while a backlog drains)
+      versioning = replicaVersioning;
+    };
+    folders."box-workspace" = {
+      label = "box-workspace (replica of grokbot-box /workspace)"; path = "/srv/sync/box-replica/workspace"; type = "receiveonly";
+      devices = [ "grokbot-box-20261017" ]; ignorePerms = false; fsWatcherEnabled = true; fsWatcherDelayS = 1;
+      order = "newestFirst";   # newest writes land first (lowest RPO while a backlog drains)
+      versioning = replicaVersioning;
+    };
+  };
+  # Kit dir is 2750 syncthing:boxrecovery so finn and it can read the SoT kit.
+  # Do not put operators in group syncthing (the daemon's private group). That
+  # would not grant box-replica or snapshots anyway (those stay 0700), and
+  # wipe execution still runs as finn: the app sandbox (schwim) cannot sudo,
+  # so it hops to finn@localhost; `it` has no sudo and must not read the
+  # replica, snapshots, or Syncthing identity used to build the bootstrap tar.
+  users.groups.boxrecovery = { };
+  users.users.finn.extraGroups = [ "boxrecovery" ];
+  users.users.it.extraGroups = [ "boxrecovery" ];
+  systemd.services.box-recovery-perms = {
+    description = "Keep /srv/sync/box-recovery traversable by the boxrecovery group";
+    after = [ "syncthing.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "box-recovery-perms" ''
+        set -euo pipefail
+        chgrp boxrecovery /srv/sync/box-recovery
+        chmod 2750 /srv/sync/box-recovery
+      '';
+    };
+  };
+  systemd.tmpfiles.rules = [
+    "d /srv/sync/box-recovery 2750 syncthing boxrecovery -"
+    "d /srv/sync/box-replica 0700 syncthing syncthing -"
+    "d /srv/sync/box-replica/home 0700 syncthing syncthing -"
+    "d /srv/sync/box-replica/workspace 0700 syncthing syncthing -"
+    "d /srv/box-snapshots 0700 root root -"
+  ];
+  systemd.services.box-snapshot = {
+    description = "Hourly hardlink snapshot of the grokbot-box replica";
+    serviceConfig = { Type = "oneshot"; ExecStart = snapScript; Nice = 10; IOSchedulingClass = "idle"; };
+  };
+  systemd.timers.box-snapshot = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "hourly"; Persistent = true; RandomizedDelaySec = "2m"; };
+  };
+  # 2026-10-22: Grok Bot app (runs as schwim, sandboxed: no sudo/su) reaches finn via ssh localhost only.
+  users.users.finn.openssh.authorizedKeys.keys = [ ''from="127.0.0.1,::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPSgY8OeGzeIHePo+570kAvi2f5ebrFMIPAXJsjOcmTa schwim@grokhq01-app-box-recovery'' ];
+}

@@ -6,6 +6,8 @@ a package, a `services.*`). They compose with `guests/base.nix` to form a **bree
 
 Nothing incus-specific belongs here; these are ordinary NixOS modules.
 
+Named breeds: `web01.nix`, and `grokhq01/` (a directory module; `default.nix` imports the rest). `grokhq01` is the only consumer of the `nixpkgs-unstable` flake input.
+
 ## Adding a breed
 
 1. Write the overlay, e.g. `guests/workloads/hermes.nix`.
