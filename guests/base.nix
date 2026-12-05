@@ -36,15 +36,15 @@
     ../modules/system-info
   ];
 
-  # Headless. homectl maps role=server to the CLI profile. With both
+  # Headless. hmctl maps role=server to the CLI profile. With both
   # desktop enables left off, DESKTOP_ENVIRONMENT=none.
   #
   # HOSTNAME and FLAKE_TARGET are networking.hostName, same as pets.
   # web01 sets that to "web01", so the file matches the flake attr nixctl
-  # rebuilds, and homectl ignores FLAKE_TARGET (it is not a homeConfiguration)
+  # rebuilds, and hmctl ignores FLAKE_TARGET (it is not a homeConfiguration)
   # and uses the role. The generic `guest` image does not set hostName, so
   # the file says "nixos" (the NixOS default) even when cloud-init assigned
-  # a launch name. homectl trusts the file. role=server still selects the
+  # a launch name. hmctl trusts the file. role=server still selects the
   # CLI profile; nixctl's default target on that image is .#nixos, which is
   # not a nixosConfiguration. A named breed sets networking.hostName.
   my.host.role = "server";

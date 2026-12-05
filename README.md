@@ -46,11 +46,11 @@ REBUILD_COMMIT=abc1234567abc1234567abc1234567abc1234567
 
 Key=value, mirroring `/etc/os-release`. Consumers `. /etc/nixos-host-info` and read the variables. The file is `environment.etc`-managed (store symlink), so tampering reverts on next `ls`. Fields are derived from existing `my.host.role` / `my.desktop.*.enable` / `inputs.self` — adding a host requires no edits here; the artifact appears on first rebuild. `REBUILD_COMMIT` carries a `-dirty` suffix when the working tree wasn't clean at build time.
 
-`FLAKE_TARGET` is the **NixOS** flake attr (`nixctl switch` runs `nixos-rebuild --flake <repo>#<FLAKE_TARGET>`). It is not a Home Manager profile name, except on hosts where those happen to be the same string (`pleiades`). `homectl` uses it only in that case. Otherwise it uses a hostname match, a graphical `DESKTOP_ENVIRONMENT`, or `ROLE=server`.
+`FLAKE_TARGET` is the **NixOS** flake attr (`nixctl switch` runs `nixos-rebuild --flake <repo>#<FLAKE_TARGET>`). It is not a Home Manager profile name, except on hosts where those happen to be the same string (`pleiades`). `hmctl` uses it only in that case. Otherwise it uses a hostname match, a graphical `DESKTOP_ENVIRONMENT`, or `ROLE=server`.
 
 Incus guests import the same `modules/system-info`, with `my.host.role = "server"` and both desktop enables left off, so the file has `ROLE=server` and `DESKTOP_ENVIRONMENT=none` plus `HOSTNAME` / `FLAKE_TARGET` from `networking.hostName`. web01 sets that to `web01`. The generic `guest` image does not, so its file says `nixos` even if cloud-init assigned another name at launch.
 
-`homectl` fails when `ROLE` is unset and nothing else matches. The first-login zsh prompt prints that error and only runs `homectl switch --fallback` if you answer yes.
+`hmctl` fails when `ROLE` is unset and nothing else matches. The first-login zsh prompt prints that error and only runs `hmctl switch --fallback` if you answer yes.
 
 `REBUILD_DATE` is intentionally **not** in the file — `nixctl info` computes it from the mtime of `/nix/var/nix/profiles/system` (the persistent profile symlink NixOS already maintains per generation), so we don't have to fight `environment.etc`'s build-time purity.
 
