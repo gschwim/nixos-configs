@@ -12,7 +12,7 @@
 # from nixpkgs' virtualisation/incus-virtual-machine.nix, wired in by
 # lib/mkGuest.nix. This file carries only the cattle-specific bits.
 
-{ config, lib, pkgs, ... }:
+{ lib, ... }:
 {
   # schwim user (lib/users.nix catalog via ../modules/users.nix; admin SSH keys
   # from lib/admin-keys.nix) + fleet tooling, INCLUDING
@@ -21,7 +21,33 @@
   # (see the plan). Deliberately NOT importing ../modules/services/openssh.nix
   # (CA/agenix host-key machinery — pet-only) or setting my.home-manager.enable
   # (that would bind the home/schwim.nix placeholder and break HM parity).
-  imports = [ ../modules/base ../modules/users.nix ../modules/services/docker.nix ];
+  imports = [
+    ../modules/base
+    ../modules/users.nix
+    ../modules/services/docker.nix
+    # Role option only. host.nix also wires agenix for management hosts,
+    # which cattle do not have (no per-guest age identity).
+    ../modules/host-meta.nix
+    # Desktop options stay off. system-info reads them to fill
+    # DESKTOP_ENVIRONMENT; importing the module does not enable a DE.
+    ../modules/desktop
+    # Same /etc/nixos-host-info pets get: HOSTNAME, FLAKE_TARGET, ROLE,
+    # DESKTOP_ENVIRONMENT, REBUILD_COMMIT.
+    ../modules/system-info
+  ];
+
+  # Headless. homectl maps role=server to the CLI profile. With both
+  # desktop enables left off, DESKTOP_ENVIRONMENT=none.
+  #
+  # HOSTNAME and FLAKE_TARGET are networking.hostName, same as pets.
+  # web01 sets that to "web01", so the file matches the flake attr nixctl
+  # rebuilds, and homectl ignores FLAKE_TARGET (it is not a homeConfiguration)
+  # and uses the role. The generic `guest` image does not set hostName, so
+  # the file says "nixos" (the NixOS default) even when cloud-init assigned
+  # a launch name. homectl trusts the file. role=server still selects the
+  # CLI profile; nixctl's default target on that image is .#nixos, which is
+  # not a nixosConfiguration. A named breed sets networking.hostName.
+  my.host.role = "server";
 
   # Docker workloads: default-on for guests. A breed that doesn't want Docker
   # sets `my.services.docker.enable = false;` in its own overlay.

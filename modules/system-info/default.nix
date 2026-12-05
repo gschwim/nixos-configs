@@ -4,7 +4,7 @@
 # symlink, tampering reverts on next `ls`). All fields are build-time-known:
 #
 #   HOSTNAME              networking.hostName
-#   FLAKE_TARGET          same as HOSTNAME (our flake.nix convention)
+#   FLAKE_TARGET          same as HOSTNAME (NixOS flake attr for nixctl)
 #   ROLE                  my.host.role
 #   DESKTOP_ENVIRONMENT   derived from my.desktop.*.enable
 #   REBUILD_COMMIT        inputs.self.dirtyRev / .rev / "unknown"
