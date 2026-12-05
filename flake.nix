@@ -4,6 +4,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
+    # grokhq01 only. 25.11 ships tailscale 1.90.9; this pin is the rev grokhq01
+    # already runs (tailscale 1.104.7 and its derper). No `follows`. Nothing
+    # outside guests/workloads/grokhq01 may reference it.
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
+
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -64,6 +69,11 @@
 
         # web01 — nginx front end replacing fw02 (no Docker). See the overlay.
         web01      = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/web01.nix ]; };
+
+        # grokhq01 — the existing Incus VM, promoted from its hand-written
+        # /etc/nixos. Directory module under guests/workloads/grokhq01.
+        # nixpkgs-unstable is referenced only inside that module.
+        grokhq01   = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/grokhq01 ]; };
       };
 
       # Exposed so `incus-guest build --extra-module <path>` can layer a
