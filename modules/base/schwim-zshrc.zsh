@@ -20,8 +20,8 @@ compinit
 # then offer to bootstrap home-manager by running `nix run .#homectl -- switch`
 # in ~/src/nix-home-manager. The clone and the first switch prompt default to
 # Yes and re-ask on the next login until done. If homectl cannot resolve a
-# target (no ROLE / HOME_MANAGER_TARGET in /etc/nixos-host-info), it fails and
-# this prompt offers `--fallback` separately, defaulting to No. A successful
+# target (no ROLE in /etc/nixos-host-info, and no hostname or desktop match),
+# it fails and this prompt offers `--fallback` separately, defaulting to No. A successful
 # homectl run activates HM, which then overwrites this entire file (so this
 # block only runs pre-HM).
 
@@ -64,9 +64,9 @@ if [[ -o login ]] && [[ -t 0 ]] && [[ ! -e /etc/nixos-configs/no-zshrc-bootstrap
         print "home-manager activated. Open a new zsh shell to pick up the changes."
       else
         # homectl already printed the detected values and the fix (declare
-        # my.host.role / my.host.homeManagerTarget, or pass --target). The
-        # follow-up is an explicit opt-in, default No, so a missing role is
-        # not silently papered over.
+        # my.host.role in nixos-configs, or pass --target). The follow-up is
+        # an explicit opt-in, default No, so a missing role is not silently
+        # papered over.
         print
         print "That failure is a missing host declaration, not a transient error."
         print -n "Run this switch with --fallback (headless linux-x86) anyway? [y/N] "

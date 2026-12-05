@@ -1,5 +1,5 @@
-# Host metadata options (role, explicit Home Manager target, management-host
-# user list). Kept separate from the agenix wiring in host.nix so headless
+# Host metadata options (role, management-host user list). Kept separate
+# from the agenix wiring in host.nix so headless
 # incus guests can import this without pulling age.secrets. The options are
 # inert until a consumer sets them; pets import them via host.nix.
 
@@ -26,30 +26,6 @@
         Individual knobs always override the role default — e.g. a desktop
         host that still shouldn't sleep can set
         `my.power.preventSleep.enable = true;` explicitly.
-      '';
-    };
-
-    homeManagerTarget = lib.mkOption {
-      type        = lib.types.nullOr lib.types.str;
-      default     = null;
-      example     = "linux-x86";
-      description = ''
-        Optional Home Manager `homeConfigurations` attr, written as
-        HOME_MANAGER_TARGET in /etc/nixos-host-info. `homectl` (from
-        nix-home-manager) prefers this over hostname and role when the
-        name is a real homeConfiguration.
-
-        This is not FLAKE_TARGET. FLAKE_TARGET is the NixOS flake attr
-        `nixctl switch` rebuilds, and on pet hosts it stays the hostname
-        (so pleiades rebuilds `.#pleiades` and, because that name is also
-        a homeConfiguration, homectl deploys it too). Set
-        homeManagerTarget when those names differ — a headless guest whose
-        NixOS attr is `web01` but whose user profile is `linux-x86`.
-
-        null omits the key. homectl then uses hostname match, a graphical
-        desktop, or `role = "server"` (which selects `linux-x86`). An unset
-        role with no other match fails the switch; `--fallback` is the
-        explicit opt-in to `linux-x86` on headless Linux.
       '';
     };
 
