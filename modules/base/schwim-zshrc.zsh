@@ -17,12 +17,12 @@ compinit
 
 # ── First-login bootstrap ─────────────────────────────────────────────
 # On interactive login shells: offer to clone the fleet repos under ~/src/,
-# then offer to bootstrap home-manager by running `nix run .#homectl -- switch`
+# then offer to bootstrap home-manager by running `nix run .#hmctl -- switch`
 # in ~/src/nix-home-manager. The clone and the first switch prompt default to
-# Yes and re-ask on the next login until done. If homectl cannot resolve a
+# Yes and re-ask on the next login until done. If hmctl cannot resolve a
 # target (no ROLE in /etc/nixos-host-info, and no hostname or desktop match),
 # it fails and this prompt offers `--fallback` separately, defaulting to No. A successful
-# homectl run activates HM, which then overwrites this entire file (so this
+# hmctl run activates HM, which then overwrites this entire file (so this
 # block only runs pre-HM).
 
 # The marker lets ephemeral/automated hosts (e.g. the installer ISO) opt out of
@@ -57,13 +57,13 @@ if [[ -o login ]] && [[ -t 0 ]] && [[ ! -e /etc/nixos-configs/no-zshrc-bootstrap
   #    set up yet). Actually runs it, rather than just printing the command.
   if [[ -d "$__hm" ]] && [[ ! -e "$HOME/.local/state/nix/profiles/home-manager" ]]; then
     print
-    print -n "Bootstrap home-manager now (nix run .#homectl -- switch)? [Y/n] "
+    print -n "Bootstrap home-manager now (nix run .#hmctl -- switch)? [Y/n] "
     if read __ans && [[ -z "$__ans" || "$__ans" == [Yy]* ]]; then
-      if ( cd "$__hm" && nix run .#homectl -- switch ); then
+      if ( cd "$__hm" && nix run .#hmctl -- switch ); then
         print
         print "home-manager activated. Open a new zsh shell to pick up the changes."
       else
-        # homectl already printed the detected values and the fix (declare
+        # hmctl already printed the detected values and the fix (declare
         # my.host.role in nixos-configs, or pass --target). The follow-up is
         # an explicit opt-in, default No, so a missing role is not silently
         # papered over.
@@ -71,22 +71,22 @@ if [[ -o login ]] && [[ -t 0 ]] && [[ ! -e /etc/nixos-configs/no-zshrc-bootstrap
         print "That failure is a missing host declaration, not a transient error."
         print -n "Run this switch with --fallback (headless linux-x86) anyway? [y/N] "
         if read __ans && [[ "$__ans" == [Yy]* ]]; then
-          if ( cd "$__hm" && nix run .#homectl -- switch --fallback ); then
+          if ( cd "$__hm" && nix run .#hmctl -- switch --fallback ); then
             print
             print "home-manager activated via --fallback. Declare the role in nixos-configs"
             print "so the next host does not need it. Open a new zsh shell."
           else
             print "fallback switch failed. From $__hm:"
-            print "  nix run .#homectl -- switch --target linux-x86"
+            print "  nix run .#hmctl -- switch --target linux-x86"
           fi
         else
           print "Skipped. Declare the role and rebuild, or re-run from $__hm:"
-          print "  nix run .#homectl -- switch --target linux-x86"
-          print "  nix run .#homectl -- switch --fallback"
+          print "  nix run .#hmctl -- switch --target linux-x86"
+          print "  nix run .#hmctl -- switch --fallback"
         fi
       fi
     else
-      print "Skipped. Run later:  cd $__hm && nix run .#homectl -- switch"
+      print "Skipped. Run later:  cd $__hm && nix run .#hmctl -- switch"
     fi
   fi
 
