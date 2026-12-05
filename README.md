@@ -60,6 +60,8 @@ HOME_MANAGER_TARGET=linux-x86
 
 `linux-x86` is the headless CLI profile. Override `my.host.homeManagerTarget` on a breed that needs a different one. Do not put the Home Manager name in `FLAKE_TARGET`.
 
+`homectl` does not guess a profile when `ROLE` and `HOME_MANAGER_TARGET` are both absent. The first-login zsh prompt prints that error and only runs `homectl switch --fallback` if you answer yes.
+
 `REBUILD_DATE` is intentionally **not** in the file — `nixctl info` computes it from the mtime of `/nix/var/nix/profiles/system` (the persistent profile symlink NixOS already maintains per generation), so we don't have to fight `environment.etc`'s build-time purity.
 
 ### `nixctl`

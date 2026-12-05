@@ -18,9 +18,12 @@ compinit
 # ── First-login bootstrap ─────────────────────────────────────────────
 # On interactive login shells: offer to clone the fleet repos under ~/src/,
 # then offer to bootstrap home-manager by running `nix run .#homectl -- switch`
-# in ~/src/nix-home-manager. Both prompts default to Yes and re-ask on
-# the next login until done. The homectl run activates HM, which then overwrites
-# this entire file (so this block only runs pre-HM).
+# in ~/src/nix-home-manager. The clone and the first switch prompt default to
+# Yes and re-ask on the next login until done. If homectl cannot resolve a
+# target (no ROLE / HOME_MANAGER_TARGET in /etc/nixos-host-info), it fails and
+# this prompt offers `--fallback` separately, defaulting to No. A successful
+# homectl run activates HM, which then overwrites this entire file (so this
+# block only runs pre-HM).
 
 # The marker lets ephemeral/automated hosts (e.g. the installer ISO) opt out of
 # the interactive bootstrap so an early login shell returns a prompt immediately
@@ -60,7 +63,27 @@ if [[ -o login ]] && [[ -t 0 ]] && [[ ! -e /etc/nixos-configs/no-zshrc-bootstrap
         print
         print "home-manager activated. Open a new zsh shell to pick up the changes."
       else
-        print "homectl switch failed; re-run later from $__hm"
+        # homectl already printed the detected values and the fix (declare
+        # my.host.role / my.host.homeManagerTarget, or pass --target). The
+        # follow-up is an explicit opt-in, default No, so a missing role is
+        # not silently papered over.
+        print
+        print "That failure is a missing host declaration, not a transient error."
+        print -n "Run this switch with --fallback (headless linux-x86) anyway? [y/N] "
+        if read __ans && [[ "$__ans" == [Yy]* ]]; then
+          if ( cd "$__hm" && nix run .#homectl -- switch --fallback ); then
+            print
+            print "home-manager activated via --fallback. Declare the role in nixos-configs"
+            print "so the next host does not need it. Open a new zsh shell."
+          else
+            print "fallback switch failed. From $__hm:"
+            print "  nix run .#homectl -- switch --target linux-x86"
+          fi
+        else
+          print "Skipped. Declare the role and rebuild, or re-run from $__hm:"
+          print "  nix run .#homectl -- switch --target linux-x86"
+          print "  nix run .#homectl -- switch --fallback"
+        fi
       fi
     else
       print "Skipped. Run later:  cd $__hm && nix run .#homectl -- switch"

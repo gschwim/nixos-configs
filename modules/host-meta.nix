@@ -46,9 +46,10 @@
         homeManagerTarget when those names differ — a headless guest whose
         NixOS attr is `web01` but whose user profile is `linux-x86`.
 
-        null omits the key. homectl then infers: hostname match, then a
-        graphical desktop, then `linux-x86` for headless Linux (including
-        `role = "server"`).
+        null omits the key. homectl then uses hostname match, a graphical
+        desktop, or `role = "server"` (which selects `linux-x86`). An unset
+        role with no other match fails the switch; `--fallback` is the
+        explicit opt-in to `linux-x86` on headless Linux.
       '';
     };
 
