@@ -145,6 +145,8 @@ in {
       # Let a kit copy that is still being written (Syncthing temp+rename) settle before we read it.
       ExecStartPre = "${pkgs.coreutils}/bin/sleep 2";
       ExecStart = replicaStignoreSync;
+      # Worst case ~2 x (10 s POST wait + 120 s status poll) + 2 s settle; leave headroom.
+      TimeoutStartSec = "10min";
       RuntimeDirectory = "box-replica-stignore";       # /run/box-replica-stignore (flock)
       StateDirectory = "box-replica-stignore";         # /var/lib/box-replica-stignore (pending rescans)
       RuntimeDirectoryMode = "0700";

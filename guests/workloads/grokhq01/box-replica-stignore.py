@@ -3,9 +3,15 @@
 # Runs as the syncthing user from box-replica-stignore.service (boot/activation + kit-change path unit).
 # Never prints the Syncthing API key. Never writes anything under the kit source directory.
 import fcntl
+import http.client
+import json
+import re
 import os
-import shutil
+import socket
 import stat
+import threading
+import time
+from datetime import datetime, timezone
 import sys
 import tempfile
 import urllib.error
@@ -108,16 +114,146 @@ def api_key():
     return key
 
 
-def rescan(fid, key):
-    url = API_BASE + "/rest/db/scan?folder=" + urllib.parse.quote(fid, safe="")
-    req = urllib.request.Request(url, data=b"", method="POST", headers={"X-API-Key": key})
+# Rescan handling (2026-12-08 fix 2). Syncthing's POST /rest/db/scan blocks until the scan has
+# finished; box-home is large, so the old 30 s client timeout fired while the scan was still running
+# and the unit failed. The POST now runs in a background thread (fire-and-forget). If it has not
+# answered within SCAN_POST_WAIT, that counts as "accepted, scan running" and we confirm by polling
+# GET /rest/db/status?folder=<id>: confirmed when the folder is scanning, or when its stateChanged
+# moved past the value read before the POST and the folder is idle again (scan finished).
+# Real errors (connection refused, HTTP 4xx/5xx) are failures. The pending marker is cleared only
+# once the scan is confirmed.
+SCAN_POST_WAIT = float(os.environ.get("BRS_SCAN_POST_WAIT", "10"))        # s to wait for the POST reply
+SCAN_CONFIRM_WAIT = float(os.environ.get("BRS_SCAN_CONFIRM_WAIT", "120"))  # s to poll db/status
+SCAN_POLL_INTERVAL = float(os.environ.get("BRS_SCAN_POLL_INTERVAL", "2"))
+HTTP_TIMEOUT = 30  # per-request socket timeout for status reads and for the background POST
+
+
+class ScanPost(threading.Thread):
+    """POST /rest/db/scan in the background. result: None (no answer yet) | ("ok", code) | ("error", detail)."""
+
+    def __init__(self, fid, key):
+        super().__init__(daemon=True)
+        self.fid = fid
+        self.key = key
+        self.result = None
+
+    def run(self):
+        url = API_BASE + "/rest/db/scan?folder=" + urllib.parse.quote(self.fid, safe="")
+        req = urllib.request.Request(url, data=b"", method="POST", headers={"X-API-Key": self.key})
+        try:
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT * 40) as resp:
+                self.result = ("ok", resp.status) if 200 <= resp.status < 300 else ("error", "HTTP %s" % resp.status)
+        except urllib.error.HTTPError as exc:
+            self.result = ("error", "HTTP %s" % exc.code)
+        except (socket.timeout, TimeoutError):
+            self.result = ("timeout", "no reply")
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (socket.timeout, TimeoutError)):
+                self.result = ("timeout", "no reply")
+            else:
+                self.result = ("error", exc.reason.__class__.__name__)
+        except (http.client.HTTPException, OSError) as exc:
+            self.result = ("error", exc.__class__.__name__)
+
+
+def parse_ts(value):
+    """Parse a Syncthing RFC3339 timestamp (nanosecond precision) to aware datetime, or None."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    # Trim fractional seconds to microseconds for datetime.fromisoformat.
+    m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", text)
+    if m:
+        frac = (m.group(2) or "")[:7]
+        text = m.group(1) + frac + m.group(3)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return 200 <= resp.status < 300, resp.status
-    except urllib.error.HTTPError as exc:
-        return False, exc.code
-    except Exception as exc:  # noqa: BLE001
-        return False, exc.__class__.__name__
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if dt.year < 2000:  # Go zero time = never
+        return None
+    return dt
+
+
+def moved_forward(before, after):
+    b, a = parse_ts(before), parse_ts(after)
+    return b is not None and a is not None and a > b
+
+
+def _api_json(path, key):
+    req = urllib.request.Request(API_BASE + path, headers={"X-API-Key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def folder_status(fid, key):
+    """Return (state, stateChanged) or (None, None) on failure."""
+    d = _api_json("/rest/db/status?folder=" + urllib.parse.quote(fid, safe=""), key)
+    if not isinstance(d, dict):
+        return None, None
+    return d.get("state"), d.get("stateChanged")
+
+
+def folder_last_scan(fid, key):
+    """Return lastScan for the folder from /rest/stats/folder, or None."""
+    d = _api_json("/rest/stats/folder", key)
+    if not isinstance(d, dict):
+        return None
+    entry = d.get(fid)
+    if not isinstance(entry, dict):
+        return None
+    return entry.get("lastScan")
+
+
+def rescan(fid, key):
+    """Request a rescan and confirm it started or finished. Returns (confirmed, detail).
+
+    Confirmed when any of:
+      - the POST returns 2xx (Syncthing answers when the scan has finished);
+      - db/status state is scanning / scan-waiting;
+      - db/status stateChanged moved forward and the state is idle or syncing
+        (box-home is often syncing because of search-index.db / dbsnap churn);
+      - /rest/stats/folder lastScan moved forward, in any state.
+    """
+    before_state, before_changed = folder_status(fid, key)
+    before_scan = folder_last_scan(fid, key)
+    post = ScanPost(fid, key)
+    post.start()
+    post.join(SCAN_POST_WAIT)
+    if post.result is not None and post.result[0] == "error":
+        return False, "scan request failed (%s)" % post.result[1]
+    if post.result is not None and post.result[0] == "ok":
+        return True, "scan finished (HTTP %s)" % post.result[1]
+
+    # No reply yet: fire-and-forget. Confirm through db/status and stats/folder.
+    deadline = time.monotonic() + SCAN_CONFIRM_WAIT
+    state = None
+    while True:
+        if post.result is not None:
+            if post.result[0] == "ok":
+                return True, "scan finished (HTTP %s)" % post.result[1]
+            if post.result[0] == "error":
+                return False, "scan request failed (%s)" % post.result[1]
+            # background POST hit its own socket timeout: fall through to status polling
+        state, changed = folder_status(fid, key)
+        if state in ("scanning", "scan-waiting"):
+            return True, "scan running (state=%s)" % state
+        if state in ("idle", "syncing") and moved_forward(before_changed, changed):
+            return True, "stateChanged moved forward (state=%s)" % state
+        last_scan = folder_last_scan(fid, key)
+        if moved_forward(before_scan, last_scan):
+            return True, "lastScan moved forward (state=%s)" % state
+        if time.monotonic() >= deadline:
+            return False, "scan not confirmed within %ds (state=%s, before=%s)" % (
+                SCAN_CONFIRM_WAIT, state, before_state)
+        time.sleep(SCAN_POLL_INTERVAL)
 
 
 def main():
@@ -141,15 +277,15 @@ def main():
             warn("cannot read Syncthing API key (%s); rescans stay pending" % exc.__class__.__name__)
             return 1
         for fid in owed:
-            ok, detail = rescan(fid, key)
-            if ok:
+            confirmed, detail = rescan(fid, key)
+            if confirmed:
                 try:
                     os.unlink(pending_path(fid))
                 except FileNotFoundError:
                     pass
-                log("%s: rescan requested (HTTP %s)" % (fid, detail))
+                log("%s: rescan confirmed: %s" % (fid, detail))
             else:
-                warn("%s: rescan failed (%s); will retry on next run" % (fid, detail))
+                warn("%s: rescan not confirmed: %s; marker kept, will retry on next run" % (fid, detail))
     return 1 if problems else 0
 
 
