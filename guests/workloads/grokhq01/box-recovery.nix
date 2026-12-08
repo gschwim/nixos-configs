@@ -54,6 +54,10 @@ let
     floor
     echo "box-snapshot: $now ok; $(snaps | wc -l) snapshots kept; free $(( $(freekb)/1024/1024 )) GB"
   '';
+  replicaStignoreSync = pkgs.writeScript "box-replica-stignore" ''
+    #!${pkgs.python3.interpreter}
+    ${builtins.readFile ./box-replica-stignore.py}
+  '';
 in {
   services.syncthing.settings = {
     devices."grokbot-box-20261017" = { id = box2; addresses = [ "tcp://100.117.227.54:22000" ]; };
@@ -117,4 +121,52 @@ in {
   };
   # 2026-10-22: Grok Bot app (runs as schwim, sandboxed: no sudo/su) reaches finn via ssh localhost only.
   users.users.finn.openssh.authorizedKeys.keys = [ ''from="127.0.0.1,::1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPSgY8OeGzeIHePo+570kAvi2f5ebrFMIPAXJsjOcmTa schwim@grokhq01-app-box-recovery'' ];
+
+  # 2026-12-08 IT (Greg approved 13:49 MST): keep the grokhq01 replica folders' .stignore equal to the
+  # kit copies. .stignore is never synced by Syncthing, and box-selfheal only installs the kit copies on
+  # the box, so /srv/sync/box-replica/{home,workspace}/.stignore stayed at the 2026-12-02 version while
+  # the kit moved on (2026-12-06). grokhq01 then still indexed files the box ignores, which showed up as
+  # a false "box still needs ..." backlog in syncthing-health.
+  # box-replica-stignore.path watches ONLY the kit sources (never the replica), so it cannot loop.
+  # The service (box-replica-stignore.py) copies a source into the matching replica .stignore only when
+  # the content differs (atomic rename in the same directory, existing owner/mode kept), then asks
+  # Syncthing to rescan that folder (POST /rest/db/scan?folder=<id>). It also runs once at boot/activation.
+  systemd.services.box-replica-stignore = {
+    description = "Install kit .stignore copies into the box-home/box-workspace replicas and rescan";
+    after = [ "syncthing.service" ];
+    wants = [ "syncthing.service" ];
+    wantedBy = [ "multi-user.target" ];
+    # Triggered by the path unit; a burst of kit changes must never trip the start rate limit.
+    unitConfig.StartLimitIntervalSec = 0;
+    serviceConfig = {
+      Type = "oneshot";
+      User = "syncthing";
+      Group = "syncthing";
+      # Let a kit copy that is still being written (Syncthing temp+rename) settle before we read it.
+      ExecStartPre = "${pkgs.coreutils}/bin/sleep 2";
+      ExecStart = replicaStignoreSync;
+      RuntimeDirectory = "box-replica-stignore";       # /run/box-replica-stignore (flock)
+      StateDirectory = "box-replica-stignore";         # /var/lib/box-replica-stignore (pending rescans)
+      RuntimeDirectoryMode = "0700";
+      StateDirectoryMode = "0700";
+      Nice = 10;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ReadWritePaths = [ "/srv/sync/box-replica" ];    # replica .stignore files
+      ReadOnlyPaths = [ "/srv/sync/box-recovery" "/srv/sync/.config/syncthing" ];  # kit sources; config.xml (API key)
+    };
+  };
+  systemd.paths.box-replica-stignore = {
+    description = "Watch the box-recovery kit .stignore copies for changes";
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathChanged = [
+      "/srv/sync/box-recovery/stignore/box-home.stignore"
+      "/srv/sync/box-recovery/stignore/box-workspace.stignore"
+      # Directory too: Syncthing replaces files by rename, which a watch on the old inode can miss.
+      # The directory holds only the two kit stignore files.
+      "/srv/sync/box-recovery/stignore"
+    ];
+  };
 }

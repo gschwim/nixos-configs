@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hourly read-only Syncthing health check for grokhq01.
+"""Read-only Syncthing health check for grokhq01 (timer: every 10 minutes).
 
 Never prints or logs secrets, API keys, hashes, or credentials.
 Exit 0 if the check itself ran (issues are recorded in status.json), 2 on checker failure.
@@ -31,9 +31,10 @@ WEBHOOK_ENV_CANDIDATES = [
     Path("/var/lib/syncthing-health/box-help-webhook.env"),
     Path("/srv/sync/box-replica/home/sand-data/shared/keepass-private/box-help-webhook.env"),
 ]
-DISCONNECT_AFTER = timedelta(hours=2)
-UNSEEN_AFTER = timedelta(days=7)
-NEED_AFTER = timedelta(hours=2)
+DISCONNECT_AFTER = timedelta(hours=2)  # based on Syncthing lastSeen, not checker first-sighting
+UNSEEN_AFTER = timedelta(days=7)  # based on Syncthing lastSeen
+NEED_AFTER = timedelta(hours=2)  # folder / device backlog, already persisted via need_since
+PERSIST_AFTER = timedelta(minutes=15)  # first-sighting / transient conditions (errors, mismatch, API)
 REALERT_AFTER = timedelta(hours=24)
 SKIP_CONFLICT_PARTS = {
     ".stversions",
@@ -91,6 +92,22 @@ def parse_dt(value: Any) -> datetime | None:
     if dt.year < 2000:
         return None
     return dt
+
+
+def persisted(
+    prev_need: dict[str, Any],
+    need_since: dict[str, str],
+    key: str,
+    after: timedelta,
+) -> bool:
+    """Record first-seen in need_since[key]; return True once the condition has lasted `after`.
+
+    Call only while the condition is currently true. need_since is rebuilt each
+    run, so omitting the call (or the key) clears it when the condition clears.
+    """
+    first = parse_dt(prev_need.get(key)) or now()
+    need_since[key] = iso(first)
+    return now() - first >= after
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -299,19 +316,28 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
 
     code, status, err = api_get(apikey, "/rest/system/status")
     if code != 200 or not isinstance(status, dict):
-        issues.append(issue("api-error", "Syncthing REST /rest/system/status failed (%s): %s" % (code, err or "no body")))
+        if persisted(prev_need, need_since, "api-error", PERSIST_AFTER):
+            issues.append(issue("api-error", "Syncthing REST /rest/system/status failed (%s): %s for > 15 min" % (code, err or "no body")))
+        else:
+            notes.append("Syncthing REST /rest/system/status failed (%s); waiting %s before alerting" % (code, PERSIST_AFTER))
         return issues, need_since, notes
     my_id = status.get("myID") or ""
 
     code, conf, err = api_get(apikey, "/rest/config")
     if code != 200 or not isinstance(conf, dict):
-        issues.append(issue("api-error", "Syncthing REST /rest/config failed (%s): %s" % (code, err or "no body")))
+        if persisted(prev_need, need_since, "api-error", PERSIST_AFTER):
+            issues.append(issue("api-error", "Syncthing REST /rest/config failed (%s): %s for > 15 min" % (code, err or "no body")))
+        else:
+            notes.append("Syncthing REST /rest/config failed (%s); waiting %s before alerting" % (code, PERSIST_AFTER))
         return issues, need_since, notes
 
     code, stats, err = api_get(apikey, "/rest/stats/device")
     if code != 200 or not isinstance(stats, dict):
         stats = {}
-        issues.append(issue("api-error", "Syncthing REST /rest/stats/device failed (%s)" % code))
+        if persisted(prev_need, need_since, "api-error", PERSIST_AFTER):
+            issues.append(issue("api-error", "Syncthing REST /rest/stats/device failed (%s) for > 15 min" % code))
+        else:
+            notes.append("Syncthing REST /rest/stats/device failed (%s); waiting %s before alerting" % (code, PERSIST_AFTER))
 
     code, conns, err = api_get(apikey, "/rest/system/connections")
     conn_map: dict[str, Any] = {}
@@ -386,34 +412,40 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
         path = Path(folder.get("path") or "")
         ftype = folder.get("type") or ""
         if folder.get("paused"):
-            issues.append(
-                issue(
-                    "folder:%s:paused" % fid,
-                    "folder %s (%s) is paused" % (label, fid),
+            pause_key = "folder:%s:paused" % fid
+            if persisted(prev_need, need_since, pause_key, PERSIST_AFTER):
+                issues.append(
+                    issue(
+                        pause_key,
+                        "folder %s (%s) is paused for > 15 min" % (label, fid),
+                    )
                 )
-            )
 
         code, db, err = api_get(apikey, "/rest/db/status?folder=%s" % urllib.request.quote(fid, safe=""))
         state = ""
         if code != 200 or not isinstance(db, dict):
-            issues.append(
-                issue(
-                    "folder:%s:status-error" % fid,
-                    "folder %s (%s): db/status failed (%s)" % (label, fid, code),
+            status_key = "folder:%s:status-error" % fid
+            if persisted(prev_need, need_since, status_key, PERSIST_AFTER):
+                issues.append(
+                    issue(
+                        status_key,
+                        "folder %s (%s): db/status failed (%s) for > 15 min" % (label, fid, code),
+                    )
                 )
-            )
             db = {}
         else:
             state = db.get("state") or ""
             err_txt = (db.get("error") or "").strip()
             if state == "error" or err_txt or (db.get("errors") or 0) or (db.get("pullErrors") or 0):
-                issues.append(
-                    issue(
-                        "folder:%s:state-error" % fid,
-                        "folder %s (%s) state=%s error=%s errors=%s pullErrors=%s"
-                        % (label, fid, state or "?", err_txt or "none", db.get("errors"), db.get("pullErrors")),
+                err_key = "folder:%s:state-error" % fid
+                if persisted(prev_need, need_since, err_key, PERSIST_AFTER):
+                    issues.append(
+                        issue(
+                            err_key,
+                            "folder %s (%s) state=%s error=%s errors=%s pullErrors=%s for > 15 min"
+                            % (label, fid, state or "?", err_txt or "none", db.get("errors"), db.get("pullErrors")),
+                        )
                     )
-                )
 
             local_need_b = int(db.get("needBytes") or 0)
             local_need_i = int(db.get("needItems") or db.get("needFiles") or 0)
@@ -442,13 +474,15 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
                 continue
             name = device_name(devices, did)
             if did not in known_ids:
-                issues.append(
-                    issue(
-                        "folder:%s:device:%s:not-in-devices" % (fid, short_id(did)),
-                        "folder %s (%s) lists device %s which is not in the Syncthing devices list"
-                        % (label, fid, short_id(did)),
+                nid_key = "folder:%s:device:%s:not-in-devices" % (fid, short_id(did))
+                if persisted(prev_need, need_since, nid_key, PERSIST_AFTER):
+                    issues.append(
+                        issue(
+                            nid_key,
+                            "folder %s (%s) lists device %s which is not in the Syncthing devices list for > 15 min"
+                            % (label, fid, short_id(did)),
+                        )
                     )
-                )
             # Per-folder unseen already covered by device-level issues when lastSeen is stale.
             # Still note a connected device that has not accepted / does not have the folder.
             q = "/rest/db/completion?folder=%s&device=%s" % (
@@ -459,23 +493,27 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
             if ccode != 200 or not isinstance(comp, dict):
                 # Dead devices often still return 200 with remoteState=unknown; a hard
                 # failure here is worth flagging.
-                issues.append(
-                    issue(
-                        "folder:%s:device:%s:completion-error" % (fid, short_id(did)),
-                        "folder %s (%s): completion for %s failed (%s)" % (label, fid, name, ccode),
+                ce_key = "folder:%s:device:%s:completion-error" % (fid, short_id(did))
+                if persisted(prev_need, need_since, ce_key, PERSIST_AFTER):
+                    issues.append(
+                        issue(
+                            ce_key,
+                            "folder %s (%s): completion for %s failed (%s) for > 15 min" % (label, fid, name, ccode),
+                        )
                     )
-                )
                 continue
             remote_state = (comp.get("remoteState") or "").lower()
             connected = bool((conn_map.get(did) or {}).get("connected"))
             if remote_state in {"unknown", "notsharing", "paused"} and connected:
-                issues.append(
-                    issue(
-                        "folder:%s:device:%s:pending-accept" % (fid, short_id(did)),
-                        "folder %s (%s) waiting on %s to accept or share (remoteState=%s)"
-                        % (label, fid, name, remote_state),
+                pa_key = "folder:%s:device:%s:pending-accept" % (fid, short_id(did))
+                if persisted(prev_need, need_since, pa_key, PERSIST_AFTER):
+                    issues.append(
+                        issue(
+                            pa_key,
+                            "folder %s (%s) waiting on %s to accept or share (remoteState=%s) for > 15 min"
+                            % (label, fid, name, remote_state),
+                        )
                     )
-                )
             need_b = int(comp.get("needBytes") or 0)
             need_i = int(comp.get("needItems") or 0)
             need_key = "folder:%s:device:%s:need" % (fid, short_id(did))
@@ -502,14 +540,16 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
             if conflicts:
                 shown = conflicts[:8]
                 more = " (+%s more)" % (len(conflicts) - 8) if len(conflicts) > 8 else ""
-                issues.append(
-                    issue(
-                        "folder:%s:conflicts" % fid,
-                        "folder %s (%s) has %s sync-conflict file(s): %s%s"
-                        % (label, fid, len(conflicts), "; ".join(shown), more),
-                        {"count": len(conflicts), "examples": shown},
+                cf_key = "folder:%s:conflicts" % fid
+                if persisted(prev_need, need_since, cf_key, PERSIST_AFTER):
+                    issues.append(
+                        issue(
+                            cf_key,
+                            "folder %s (%s) has %s sync-conflict file(s) for > 15 min: %s%s"
+                            % (label, fid, len(conflicts), "; ".join(shown), more),
+                            {"count": len(conflicts), "examples": shown},
+                        )
                     )
-                )
 
         notes.append("folder %s type=%s state=%s path=%s" % (fid, ftype, state or "?", path))
 
@@ -522,27 +562,36 @@ def collect_issues(apikey: str, prev: dict[str, Any]) -> tuple[list[dict[str, An
             missing.append(str(KDBX_CANONICAL))
         if not meta_b.get("exists"):
             missing.append(str(KDBX_BOX))
-        issues.append(
-            issue(
-                "kdbx-missing",
-                "agents.kdbx missing on at least one side: %s" % ", ".join(missing),
-                {"canonical": meta_a, "box_replica": meta_b},
+        if persisted(prev_need, need_since, "kdbx-missing", PERSIST_AFTER):
+            issues.append(
+                issue(
+                    "kdbx-missing",
+                    "agents.kdbx missing on at least one side for > 15 min: %s" % ", ".join(missing),
+                    {"canonical": meta_a, "box_replica": meta_b},
+                )
             )
-        )
+        else:
+            notes.append("agents.kdbx missing on at least one side; waiting %s before alerting" % PERSIST_AFTER)
     else:
         digest_a = sha256_file(KDBX_CANONICAL)
         digest_b = sha256_file(KDBX_BOX)
         if digest_a is None or digest_b is None:
-            issues.append(issue("kdbx-unreadable", "could not read one or both agents.kdbx files for comparison"))
+            if persisted(prev_need, need_since, "kdbx-unreadable", PERSIST_AFTER):
+                issues.append(issue("kdbx-unreadable", "could not read one or both agents.kdbx files for comparison for > 15 min"))
+            else:
+                notes.append("agents.kdbx unreadable for comparison; waiting %s before alerting" % PERSIST_AFTER)
         elif digest_a != digest_b:
-            issues.append(
-                issue(
-                    "kdbx-mismatch",
-                    "agents.kdbx sha256 differs between agents-keepass (size %s, mtime %s) and box replica (size %s, mtime %s)"
-                    % (meta_a["size"], local_fmt(parse_dt(meta_a["mtime"]) or now()), meta_b["size"], local_fmt(parse_dt(meta_b["mtime"]) or now())),
-                    {"canonical": meta_a, "box_replica": meta_b},
+            if persisted(prev_need, need_since, "kdbx-mismatch", PERSIST_AFTER):
+                issues.append(
+                    issue(
+                        "kdbx-mismatch",
+                        "agents.kdbx sha256 differs between agents-keepass (size %s, mtime %s) and box replica (size %s, mtime %s) for > 15 min"
+                        % (meta_a["size"], local_fmt(parse_dt(meta_a["mtime"]) or now()), meta_b["size"], local_fmt(parse_dt(meta_b["mtime"]) or now())),
+                        {"canonical": meta_a, "box_replica": meta_b},
+                    )
                 )
-            )
+            else:
+                notes.append("agents.kdbx differs between agents-keepass and box replica; waiting %s before alerting" % PERSIST_AFTER)
         else:
             notes.append("agents.kdbx sha256 matches between agents-keepass and box replica")
 
