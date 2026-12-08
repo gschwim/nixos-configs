@@ -5,11 +5,13 @@
 import fcntl
 import http.client
 import json
+import re
 import os
 import socket
 import stat
 import threading
 import time
+from datetime import datetime, timezone
 import sys
 import tempfile
 import urllib.error
@@ -154,21 +156,74 @@ class ScanPost(threading.Thread):
             self.result = ("error", exc.__class__.__name__)
 
 
-def folder_status(fid, key):
-    """Return (state, stateChanged) or (None, None) on failure."""
-    url = API_BASE + "/rest/db/status?folder=" + urllib.parse.quote(fid, safe="")
-    req = urllib.request.Request(url, headers={"X-API-Key": key})
+def parse_ts(value):
+    """Parse a Syncthing RFC3339 timestamp (nanosecond precision) to aware datetime, or None."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    # Trim fractional seconds to microseconds for datetime.fromisoformat.
+    m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", text)
+    if m:
+        frac = (m.group(2) or "")[:7]
+        text = m.group(1) + frac + m.group(3)
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if dt.year < 2000:  # Go zero time = never
+        return None
+    return dt
+
+
+def moved_forward(before, after):
+    b, a = parse_ts(before), parse_ts(after)
+    return b is not None and a is not None and a > b
+
+
+def _api_json(path, key):
+    req = urllib.request.Request(API_BASE + path, headers={"X-API-Key": key})
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
-            d = json.loads(resp.read().decode("utf-8") or "{}")
-            return d.get("state"), d.get("stateChanged")
+            return json.loads(resp.read().decode("utf-8") or "{}")
     except Exception:  # noqa: BLE001
+        return None
+
+
+def folder_status(fid, key):
+    """Return (state, stateChanged) or (None, None) on failure."""
+    d = _api_json("/rest/db/status?folder=" + urllib.parse.quote(fid, safe=""), key)
+    if not isinstance(d, dict):
         return None, None
+    return d.get("state"), d.get("stateChanged")
+
+
+def folder_last_scan(fid, key):
+    """Return lastScan for the folder from /rest/stats/folder, or None."""
+    d = _api_json("/rest/stats/folder", key)
+    if not isinstance(d, dict):
+        return None
+    entry = d.get(fid)
+    if not isinstance(entry, dict):
+        return None
+    return entry.get("lastScan")
 
 
 def rescan(fid, key):
-    """Request a rescan and confirm it started or finished. Returns (confirmed, detail)."""
+    """Request a rescan and confirm it started or finished. Returns (confirmed, detail).
+
+    Confirmed when any of:
+      - the POST returns 2xx (Syncthing answers when the scan has finished);
+      - db/status state is scanning / scan-waiting;
+      - db/status stateChanged moved forward and the state is idle or syncing
+        (box-home is often syncing because of search-index.db / dbsnap churn);
+      - /rest/stats/folder lastScan moved forward, in any state.
+    """
     before_state, before_changed = folder_status(fid, key)
+    before_scan = folder_last_scan(fid, key)
     post = ScanPost(fid, key)
     post.start()
     post.join(SCAN_POST_WAIT)
@@ -177,8 +232,9 @@ def rescan(fid, key):
     if post.result is not None and post.result[0] == "ok":
         return True, "scan finished (HTTP %s)" % post.result[1]
 
-    # No reply yet: fire-and-forget. Confirm through db/status.
+    # No reply yet: fire-and-forget. Confirm through db/status and stats/folder.
     deadline = time.monotonic() + SCAN_CONFIRM_WAIT
+    state = None
     while True:
         if post.result is not None:
             if post.result[0] == "ok":
@@ -189,8 +245,11 @@ def rescan(fid, key):
         state, changed = folder_status(fid, key)
         if state in ("scanning", "scan-waiting"):
             return True, "scan running (state=%s)" % state
-        if changed and before_changed and changed != before_changed and state == "idle":
-            return True, "scan finished (stateChanged moved, state=idle)"
+        if state in ("idle", "syncing") and moved_forward(before_changed, changed):
+            return True, "stateChanged moved forward (state=%s)" % state
+        last_scan = folder_last_scan(fid, key)
+        if moved_forward(before_scan, last_scan):
+            return True, "lastScan moved forward (state=%s)" % state
         if time.monotonic() >= deadline:
             return False, "scan not confirmed within %ds (state=%s, before=%s)" % (
                 SCAN_CONFIRM_WAIT, state, before_state)
