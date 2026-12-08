@@ -41,12 +41,12 @@ in {
   };
 
   systemd.timers.syncthing-health = {
-    description = "Hourly Syncthing health check";
+    description = "Syncthing health check (every 10 minutes)";
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnCalendar = "hourly";
+      OnCalendar = "*:0/10";
       Persistent = true;
-      RandomizedDelaySec = "2m";
+      RandomizedDelaySec = "30s";
     };
   };
 }
