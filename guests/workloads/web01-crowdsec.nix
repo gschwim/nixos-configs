@@ -1,0 +1,158 @@
+# guests/workloads/web01-crowdsec.nix  (NEW file, imported from web01.nix)
+#
+# CrowdSec (engine + local API) and its firewall bouncer on web01.
+# nixpkgs b77b3de (25.11) has services.crowdsec and services.crowdsec-firewall-bouncer
+# (read from source). crowdsec 1.7.2, bouncer 0.0.34.
+#
+# DEFAULTS CHOSEN (override in spec.md section "Defaults"):
+#   - stable nixpkgs crowdsec 1.7.2, NOT nixpkgs-unstable (flake comment: unstable is grokhq01-only)
+#   - hub items installed one by one, skipping crowdsecurity/http-technology-probing (needs engine 1.8)
+#   - firewall bouncer in iptables mode (web01 firewall stays iptables-nft)
+#   - community blocklist + signal sharing left at the module default (ON)
+{ config, lib, pkgs, ... }:
+let
+  stateDir = "/var/lib/crowdsec/state";
+in
+{
+  services.crowdsec = {
+    enable = true;
+    autoUpdateService = true;          # daily `cscli hub update` (index only; installed items are not upgraded)
+
+    hub = {
+      # syslog-logs also carries the non-syslog parser that sets evt.Parsed.program from
+      # the acquisition `type:`; without it crowdsecurity/nginx-logs never matches.
+      # dateparse-enrich makes events use the log's own timestamp (buckets depend on it).
+      parsers = [
+        "crowdsecurity/syslog-logs"
+        "crowdsecurity/dateparse-enrich"
+        "crowdsecurity/nginx-logs"
+        "crowdsecurity/http-logs"
+      ];
+      # crowdsecurity/base-http-scenarios minus http-technology-probing.
+      scenarios = [
+        "crowdsecurity/http-crawl-non_statics"
+        "crowdsecurity/http-probing"
+        "crowdsecurity/http-bad-user-agent"
+        "crowdsecurity/http-path-traversal-probing"
+        "crowdsecurity/http-sensitive-files"
+        "crowdsecurity/http-sqli-probing"
+        "crowdsecurity/http-xss-probing"
+        "crowdsecurity/http-backdoors-attempts"
+        "ltsich/http-w00tw00t"
+        "crowdsecurity/http-generic-bf"
+        "crowdsecurity/http-open-proxy"
+        "crowdsecurity/http-admin-interface-probing"
+        "crowdsecurity/http-wordpress-scan"
+        "crowdsecurity/http-cve-probing"
+        "crowdsecurity/http-sap-interface-probing"
+        "crowdsecurity/http-generic-test"
+        "crowdsecurity/nginx-req-limit-exceeded"
+      ];
+      collections = [ "crowdsecurity/http-cve" ];
+    };
+
+    settings = {
+      general.api.server = {
+        enable = true;                          # local API for the bouncer (module default: off)
+        listen_uri = "127.0.0.1:8080";
+      };
+      # Written at first start by the module's setup script (`cscli machine add --auto`,
+      # `cscli capi register`). No secret ever enters the Nix store or the repo.
+      lapi.credentialsFile = "${stateDir}/local_api_credentials.yaml";
+      capi.credentialsFile = "${stateDir}/online_api_credentials.yaml";
+      # Community blocklist (pull) and signal sharing (push) stay at the module default: ON.
+      # To stop sharing:  general.api.server.online_client.sharing = false;
+    };
+
+    localConfig = {
+      acquisitions = [
+        {
+          source = "file";
+          filenames = [ "/var/log/nginx/*access.log" ];
+          labels.type = "nginx";
+        }
+      ];
+
+      # Never alert on loopback or the infrastructure network (LAN + hairpin source 172.16.0.254).
+      parsers.s02Enrich = [
+        {
+          name = "bitrail/local-whitelist";
+          description = "loopback and 172.16.0.0/16 are never banned";
+          whitelist = {
+            reason = "loopback and 172.16.0.0/16";
+            ip = [ "127.0.0.1" "::1" ];
+            cidr = [ "127.0.0.0/8" "172.16.0.0/16" ];
+          };
+        }
+      ];
+
+      scenarios = [
+        # Greg: the 3rd credential submit from one internet IP within an hour -> ban.
+        # Leaky bucket, capacity 2 (the 3rd event overflows), one event leaks per hour.
+        {
+          type = "leaky";
+          name = "bitrail/hass-login-flow-submit";
+          description = "3 Home Assistant credential submissions in 1 h from one non-local IP";
+          filter = "evt.Meta.log_type == 'http_access-log' && evt.Meta.http_verb == 'POST' && evt.Meta.http_path startsWith '/auth/login_flow/'";
+          groupby = "evt.Meta.source_ip";
+          capacity = 2;
+          leakspeed = "1h";
+          blackhole = "5m";
+          labels = { service = "http"; type = "bruteforce"; remediation = true; };
+        }
+        # Sustained hammering of the nginx webhook / login limits (429s).
+        {
+          type = "leaky";
+          name = "bitrail/hass-ratelimit-abuse";
+          description = "Repeated nginx 429 (rate limit) responses on hass.bitrail.com";
+          filter = "evt.Meta.log_type == 'http_access-log' && evt.Meta.http_status == '429' && (evt.Meta.http_path startsWith '/api/webhook/' || evt.Meta.http_path startsWith '/auth/login_flow/')";
+          groupby = "evt.Meta.source_ip";
+          capacity = 20;
+          leakspeed = "10s";
+          blackhole = "5m";
+          labels = { service = "http"; type = "dos"; remediation = true; };
+        }
+      ];
+
+      # Our scenarios get a 1 h ban; everything else keeps CrowdSec's default 4 h.
+      # Listing profiles replaces the module defaults, so they are repeated.
+      profiles = [
+        {
+          name = "hass_1h_ban";
+          filters = [ "Alert.Remediation == true && Alert.GetScope() == 'Ip' && Alert.GetScenario() startsWith 'bitrail/hass-'" ];
+          decisions = [ { type = "ban"; duration = "1h"; } ];
+          on_success = "break";
+        }
+        {
+          name = "default_ip_remediation";
+          filters = [ "Alert.Remediation == true && Alert.GetScope() == 'Ip'" ];
+          decisions = [ { type = "ban"; duration = "4h"; } ];
+          on_success = "break";
+        }
+        {
+          name = "default_range_remediation";
+          filters = [ "Alert.Remediation == true && Alert.GetScope() == 'Range'" ];
+          decisions = [ { type = "ban"; duration = "4h"; } ];
+          on_success = "break";
+        }
+      ];
+    };
+  };
+
+  # nginx logs are 0640 nginx:nginx in a 0750 dir (nginx unit: UMask=0027, LogsDirectoryMode=0750),
+  # so the crowdsec service reads them through the nginx group.
+  systemd.services.crowdsec.serviceConfig.SupplementaryGroups = [ "nginx" ];
+
+  services.crowdsec-firewall-bouncer = {
+    enable = true;
+    # Registration: with crowdsec enabled, registerBouncer.enable defaults to true. The module's
+    # crowdsec-firewall-bouncer-register.service runs `cscli bouncers add` as the crowdsec user
+    # and stores the key in /var/lib/crowdsec-firewall-bouncer-register/api-key.cred, which the
+    # bouncer loads with LoadCredential. Nothing to copy by hand.
+    settings = {
+      mode = "iptables";                         # = default while networking.nftables.enable is false
+      api_url = "http://127.0.0.1:8080";
+      # update_frequency = "10s" (module default): a ban reaches iptables within ~10 s.
+    };
+  };
+}

@@ -109,7 +109,9 @@ let
 in
 {
   # 7e7.co contact-form backend (127.0.0.1:8790, proxied at www.7e7.co/api/contact).
-  imports = [ ./7e7-contact.nix ];
+  # web01-hass-proxy.nix: hardened hass.bitrail.com reverse proxy (defines the hass vhost).
+  # web01-crowdsec.nix: CrowdSec + iptables firewall bouncer.
+  imports = [ ./7e7-contact.nix ./web01-hass-proxy.nix ./web01-crowdsec.nix ];
   # On (Greg GO 2026-11-20 15:48 MST). Set false to stop it; nginx then
   # answers /api/contact with 502.
   my.services.e7contact.enable = true;
@@ -486,22 +488,7 @@ in
         '';
       };
 
-      # Home Assistant. HA must list web01 (172.16.0.240) in trusted_proxies.
-      "hass.bitrail.com" = tls // {
-        extraConfig = ''
-          client_max_body_size 0;
-        '';
-        locations."/".extraConfig = ''
-          proxy_pass http://172.16.0.2:8123;
-          proxy_set_header Host $host;
-          proxy_set_header X-Real-IP $remote_addr;
-          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $scheme;
-          proxy_http_version 1.1;
-          proxy_set_header Upgrade $http_upgrade;
-          proxy_set_header Connection "upgrade";
-        '';
-      };
+      # Home Assistant (hass.bitrail.com) is defined in web01-hass-proxy.nix.
     };
   };
 }
