@@ -143,6 +143,69 @@ in
   # so the crowdsec service reads them through the nginx group.
   systemd.services.crowdsec.serviceConfig.SupplementaryGroups = [ "nginx" ];
 
+  # --- CAPI bootstrap (fresh-install fix) --------------------------------------------------
+  # nixpkgs b77b3de's crowdsec-setup (ExecStartPre of crowdsec.service) runs
+  # "cscli machine add --auto" BEFORE "cscli capi register". With the local API enabled,
+  # cscli loads the API server config, including online_client.credentials_path, and fails
+  # when online_api_credentials.yaml does not exist yet. On a fresh /var/lib/crowdsec the
+  # service therefore never gets as far as registering with the CAPI and restarts forever.
+  # The module cannot be reordered from outside (ExecStartPre is a list that starts with a
+  # reset entry, so nothing can be inserted before crowdsec-setup), hence a oneshot that runs
+  # first: it registers with the CAPI only when the credentials file has no password yet.
+  # Once registered it is a no-op (same test the module uses for its own capi step).
+  # Wants, not Requires: if the CAPI is unreachable at boot crowdsec still goes through its
+  # own 60 s restart cycle, and every start pulls this unit in again until registration works.
+  systemd.services.crowdsec-capi-register =
+    let
+      capiCreds = config.services.crowdsec.settings.capi.credentialsFile;
+    in
+    {
+      description = "Register CrowdSec with the Central API if not yet registered";
+      wantedBy = [ "crowdsec.service" ];
+      before = [ "crowdsec.service" ];
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      script = ''
+        if ${lib.getExe pkgs.gnugrep} -qs '^password:' '${capiCreds}'; then
+          exit 0   # already registered
+        fi
+        rm -f '${capiCreds}'                  # drop an empty or partial file
+        /run/current-system/sw/bin/cscli capi register
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        # Same identity and sandbox as the module's own crowdsec units and the bouncer
+        # registration unit: cscli (module wrapper) insists on running as the crowdsec user.
+        User = config.services.crowdsec.user;
+        Group = config.services.crowdsec.group;
+        DynamicUser = true;
+        ReadWritePaths = [ "/var/lib/crowdsec" "/etc/crowdsec" ];
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        LockPersonality = true;
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        SystemCallArchitectures = "native";
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];  # CAPI over HTTPS
+        CapabilityBoundingSet = [ "" ];
+        UMask = "0077";
+      };
+    };
+
+  # nixpkgs only has Requires= (no After=) between the bouncer and its registration unit, so on
+  # the very first boot the bouncer can start before api-key.cred exists, fail at LoadCredential
+  # (status 243/CREDENTIALS) and stay down. Order it behind the registration.
+  systemd.services.crowdsec-firewall-bouncer.after = [ "crowdsec-firewall-bouncer-register.service" ];
+
   services.crowdsec-firewall-bouncer = {
     enable = true;
     # Registration: with crowdsec enabled, registerBouncer.enable defaults to true. The module's
