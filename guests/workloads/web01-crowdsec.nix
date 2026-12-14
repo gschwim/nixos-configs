@@ -201,6 +201,14 @@ in
       };
     };
 
+  # crowdsec-update-hub: the module runs the whole unit as the (dynamic) crowdsec user, including
+  # ExecStartPost=systemctl reload crowdsec.service. An unprivileged user may not reload a system
+  # unit (polkit: "Access denied"), so the unit failed with 4/NOPERMISSION every night after the
+  # index update had already run. The "+" prefix runs just that one command with full privileges
+  # (outside the unit sandbox); `cscli hub update` itself stays fully sandboxed as crowdsec.
+  systemd.services.crowdsec-update-hub.serviceConfig.ExecStartPost =
+    lib.mkForce [ "+${config.systemd.package}/bin/systemctl reload crowdsec.service" ];
+
   # nixpkgs only has Requires= (no After=) between the bouncer and its registration unit, so on
   # the very first boot the bouncer can start before api-key.cred exists, fail at LoadCredential
   # (status 243/CREDENTIALS) and stay down. Order it behind the registration.
