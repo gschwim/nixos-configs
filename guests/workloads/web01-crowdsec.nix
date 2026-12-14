@@ -209,6 +209,13 @@ in
   systemd.services.crowdsec-update-hub.serviceConfig.ExecStartPost =
     lib.mkForce [ "+${config.systemd.package}/bin/systemctl reload crowdsec.service" ];
 
+  # ...and once permitted, the reload still fails with "Job type reload is not applicable":
+  # nixpkgs b77b3de clears every ExecReload of the upstream crowdsec.service (the " " entry in its
+  # ExecReload list) and defines none, so the unit cannot be reloaded at all. Give it back the
+  # upstream reload action: SIGHUP, which makes crowdsec re-read parsers, scenarios and the hub.
+  systemd.services.crowdsec.serviceConfig.ExecReload =
+    lib.mkAfter [ "${pkgs.coreutils}/bin/kill -HUP $MAINPID" ];
+
   # nixpkgs only has Requires= (no After=) between the bouncer and its registration unit, so on
   # the very first boot the bouncer can start before api-key.cred exists, fail at LoadCredential
   # (status 243/CREDENTIALS) and stay down. Order it behind the registration.
