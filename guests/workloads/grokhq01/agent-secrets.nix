@@ -99,7 +99,22 @@ in {
     "d ${keepassDir} 2770 syncthing agentsecrets -"
     "d ${secretsDir} 0750 root agentsecrets -"
     "d ${secretsDir}/kdbx-backups 0770 root agentsecrets -"
+    # 2026-12-15: keep agents.kdbx 0660 across Syncthing pulls. The agents-keepass folder has
+    # ignorePerms = true, so Syncthing creates each pulled replacement as 0666 filtered only by the
+    # service umask, which is 0002 (grokhq01-bots.nix, kept for the GS vault) -> 0664, world-readable.
+    # A default ACL on the folder (and .stversions) makes new files 0660 whatever the umask; the
+    # Syncthing umask itself is left alone so other folders are unaffected.
+    "a+ ${keepassDir} - - - - d:u::rwX,d:g::rwX,d:m::rwX,d:o::---"
+    "a+ ${keepassDir}/.stversions - - - - d:u::rwX,d:g::rwX,d:m::rwX,d:o::---"
   ];
+
+  # Re-apply the default ACL on every activation/boot (tmpfiles a+ is boot-time only), and make sure
+  # .stversions exists so it carries the default ACL.
+  system.activationScripts.agent-secrets-acl = ''
+    mkdir -p ${keepassDir}/.stversions
+    chown syncthing:agentsecrets ${keepassDir}/.stversions
+    ${pkgs.acl}/bin/setfacl -d -m u::rwX,g::rwX,m::rwX,o::--- ${keepassDir} ${keepassDir}/.stversions
+  '';
 
   # Re-apply ACLs each boot: kdbx group-readable; private dir stays root:agentsecrets.
   systemd.services.agent-secrets-perms = {
@@ -123,10 +138,13 @@ in {
           chmod 0640 ${secretsDir}/$f
         fi
       done
-      if [ -e ${keepassDir}/agents.kdbx ]; then
-        chgrp agentsecrets ${keepassDir}/agents.kdbx || true
-        chmod 0660 ${keepassDir}/agents.kdbx || true
-      fi
+      # agents.kdbx, README.md and Syncthing version copies: group-only (0660).
+      for f in ${keepassDir}/agents.kdbx ${keepassDir}/README.md ${keepassDir}/.stversions/*; do
+        if [ -f "$f" ]; then
+          chgrp agentsecrets "$f" || true
+          chmod 0660 "$f" || true
+        fi
+      done
       ${pkgs.findutils}/bin/find ${keepassDir} -type d -exec chmod g+s {} + 2>/dev/null || true
     '';
   };
