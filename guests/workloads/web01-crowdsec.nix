@@ -100,12 +100,15 @@ in
           blackhole = "5m";
           labels = { service = "http"; type = "bruteforce"; remediation = true; };
         }
-        # Sustained hammering of the nginx webhook / login limits (429s).
+        # Sustained hammering of the nginx login limit (429s). 2026-12-16: webhook 429s
+        # removed. A 1 h firewall ban drops every port, so legitimate companion-app
+        # bursts that hit the webhook limit locked the phones out of HA entirely
+        # (Dec 13, 14 and 16). Webhook floods are still capped by the nginx limit.
         {
           type = "leaky";
           name = "bitrail/hass-ratelimit-abuse";
-          description = "Repeated nginx 429 (rate limit) responses on hass.bitrail.com";
-          filter = "evt.Meta.log_type == 'http_access-log' && evt.Meta.http_status == '429' && (evt.Meta.http_path startsWith '/api/webhook/' || evt.Meta.http_path startsWith '/auth/login_flow/')";
+          description = "Repeated nginx 429 (rate limit) responses on hass.bitrail.com login submits";
+          filter = "evt.Meta.log_type == 'http_access-log' && evt.Meta.http_status == '429' && evt.Meta.http_path startsWith '/auth/login_flow/'";
           groupby = "evt.Meta.source_ip";
           capacity = 20;
           leakspeed = "10s";

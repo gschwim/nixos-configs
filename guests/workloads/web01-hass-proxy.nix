@@ -82,7 +82,10 @@ in
       # "3 per hour" ban is CrowdSec's (see web01-crowdsec.nix). This is the speed
       # bump in front of it: 3 submits back to back, then 1 per minute.
       limit_req_zone  $hass_login_key  zone=hass_login:1m    rate=1r/m;
-      limit_req_zone  $hass_ext_key    zone=hass_webhook:10m rate=60r/m;
+      # 2026-12-16: was 60r/m. Greg's Pixel companion app sends ~60 webhook POSTs/min while
+      # driving and bursts of up to 60 in one second (queued updates), so 60r/m + burst 30
+      # returned 429s to a legitimate phone.
+      limit_req_zone  $hass_ext_key    zone=hass_webhook:10m rate=600r/m;
       limit_conn_zone $hass_ext_key    zone=hass_conn:10m;
 
       # Request target for the access log: normalised path (+ query), webhook id masked.
@@ -143,9 +146,10 @@ in
         limit_req_status 429;
       '' + hassProxy;
 
-      # Companion-app location/sensor updates. Phones stay far below 60/min.
+      # Companion-app location/sensor updates. burst 120 covers the observed one-second
+      # bursts of queued updates (max 60). 2026-12-16: was burst 30.
       locations."/api/webhook/".extraConfig = ''
-        limit_req zone=hass_webhook burst=30 nodelay;
+        limit_req zone=hass_webhook burst=120 nodelay;
         limit_req_status 429;
       '' + hassProxy;
     };
