@@ -112,7 +112,25 @@ in
   # web01-hass-proxy.nix: hardened hass.bitrail.com reverse proxy (defines the hass vhost).
   # web01-crowdsec.nix: CrowdSec + iptables firewall bouncer.
   # web01-api-gateway.nix: api.bitrail.com gateway (api.bitrail.com/vget/ -> VGet backend).
-  imports = [ ./7e7-contact.nix ./web01-hass-proxy.nix ./web01-crowdsec.nix ./web01-api-gateway.nix ];
+  # inputs.vget.nixosModules.default: services.vget-backend (loopback :8077).
+  imports = [
+    ./7e7-contact.nix
+    ./web01-hass-proxy.nix
+    ./web01-crowdsec.nix
+    ./web01-api-gateway.nix
+    inputs.vget.nixosModules.default
+  ];
+
+  # Loopback only. web01-api-gateway.nix is the X-API-Key gate in front of it.
+  services.vget-backend = {
+    enable = true;
+    listenAddress = "127.0.0.1";
+    port = 8077;
+    rootPath = "/vget";
+    devAuthBypass = true;      # loopback only, behind web01-api-gateway's X-API-Key gate
+    maxWorkBytes = 8589934592; # 8 GiB work-dir cap
+  };
+
   # On (Greg GO 2026-11-20 15:48 MST). Set false to stop it; nginx then
   # answers /api/contact with 502.
   my.services.e7contact.enable = true;

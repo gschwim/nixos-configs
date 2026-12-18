@@ -47,6 +47,11 @@
       url   = "git+ssh://git@github-allys/gschwim/allys-website";
       flake = false;
     };
+
+    # VGet backend for web01 (services.vget-backend, api.bitrail.com/vget/).
+    # No `inputs.nixpkgs.follows`: VGet intentionally tracks nixpkgs-unstable
+    # so yt-dlp and deno stay current for YouTube.
+    vget.url = "github:gschwim/VGet/master";
   };
 
   outputs = inputs@{ self, nixpkgs, nixos-images, ... }:

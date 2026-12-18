@@ -19,33 +19,17 @@
 # nginx master process as an included map. web01 is a cattle guest with no agenix
 # identity (lib/mkGuest.nix), so a manual root-managed file is the pattern here.
 #
-# Backend service wiring (NOT enabled in this branch yet):
-# The VGet NixOS module lives in the VGet repo (flake output
-# nixosModules.default, options services.vget-backend.*). nixos-configs pulls
-# external flakes in as flake inputs (see allys-website in flake.nix; modules
-# receive `inputs` through specialArgs in lib/mkGuest.nix). Once the VGet PR is
-# merged, enable it with:
-#
-#   1. flake.nix, inside `inputs = { ... };`:
-#        vget.url = "github:gschwim/VGet/<branch-or-merged-rev>";
-#
-#   2. guests/workloads/web01.nix, imports list:
-#        imports = [ ./7e7-contact.nix ./web01-hass-proxy.nix ./web01-crowdsec.nix
-#                    ./web01-api-gateway.nix inputs.vget.nixosModules.default ];
-#
-#   3. guests/workloads/web01.nix, anywhere in the module body:
-#        services.vget-backend = {
-#          enable = true;
-#          listenAddress = "127.0.0.1";   # default; loopback only
-#          port = 8077;
-#          rootPath = "/vget";
-#          devAuthBypass = true;          # loopback only, behind the X-API-Key gate
-#          maxWorkBytes = 8589934592;     # default 8 GiB work-dir cap
-#        };
-#
-#   then `nix flake update vget` (writes the locked rev into flake.lock), commit.
-# Not added now: the VGet branch is unpushed, so a vget input would break
-# offline evaluation and every other host's flake lock.
+# Backend service wiring:
+# services.vget-backend is enabled in guests/workloads/web01.nix via
+# inputs.vget.nixosModules.default (flake input `vget` =
+# github:gschwim/VGet/master). It listens on 127.0.0.1:8077 with
+# rootPath = "/vget", maxWorkBytes = 8 GiB, and devAuthBypass = true
+# (loopback only; this file's X-API-Key gate is the access control).
+# The module lives in the VGet repo (options services.vget-backend.*).
+# nixos-configs pulls it in as a flake input; modules receive `inputs`
+# through specialArgs in lib/mkGuest.nix. VGet's own nixpkgs is left as
+# nixpkgs-unstable (no `follows`) so yt-dlp and deno stay current for YouTube.
+# Update the backend: `nix flake update vget`, commit flake.lock, deploy.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.nginx.apiGateway;
