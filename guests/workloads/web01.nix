@@ -112,12 +112,14 @@ in
   # web01-hass-proxy.nix: hardened hass.bitrail.com reverse proxy (defines the hass vhost).
   # web01-crowdsec.nix: CrowdSec + iptables firewall bouncer.
   # web01-api-gateway.nix: api.bitrail.com gateway (api.bitrail.com/vget/ -> VGet backend).
+  # web01-authelia.nix: standalone Authelia portal at passkey.bitrail.com (loopback :9091).
   # inputs.vget.nixosModules.default: services.vget-backend (loopback :8077).
   imports = [
     ./7e7-contact.nix
     ./web01-hass-proxy.nix
     ./web01-crowdsec.nix
     ./web01-api-gateway.nix
+    ./web01-authelia.nix
     inputs.vget.nixosModules.default
   ];
 
