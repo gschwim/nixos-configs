@@ -111,7 +111,8 @@ in
   # 7e7.co contact-form backend (127.0.0.1:8790, proxied at www.7e7.co/api/contact).
   # web01-hass-proxy.nix: hardened hass.bitrail.com reverse proxy (defines the hass vhost).
   # web01-crowdsec.nix: CrowdSec + iptables firewall bouncer.
-  imports = [ ./7e7-contact.nix ./web01-hass-proxy.nix ./web01-crowdsec.nix ];
+  # web01-api-gateway.nix: api.bitrail.com gateway (api.bitrail.com/vget/ -> VGet backend).
+  imports = [ ./7e7-contact.nix ./web01-hass-proxy.nix ./web01-crowdsec.nix ./web01-api-gateway.nix ];
   # On (Greg GO 2026-11-20 15:48 MST). Set false to stop it; nginx then
   # answers /api/contact with 502.
   my.services.e7contact.enable = true;
