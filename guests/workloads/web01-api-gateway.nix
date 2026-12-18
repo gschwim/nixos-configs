@@ -38,21 +38,41 @@ let
   vgetUpstream = "http://127.0.0.1:8077";
 
   # web01 runs with recommendedProxySettings = false, so the proxy headers are
-  # written out (same set as the hass vhost). Trailing slash on proxy_pass strips
-  # the /vget/ prefix: /vget/jobs -> /jobs.
-  vgetProxy = ''
-    proxy_pass ${vgetUpstream}/;
+  # written out (same set as the hass vhost). The key is checked here; the
+  # backend does not need it.
+  vgetProxyHeaders = ''
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     # Overwrite, never append: do not trust a client-supplied X-Forwarded-For.
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Prefix /vget;
-    # The key is checked here; the backend does not need it.
     proxy_set_header X-API-Key "";
     proxy_http_version 1.1;
     proxy_set_header Connection "";
   '';
+
+  # Prefix location /vget/ (not exact, not regex). A URI on proxy_pass replaces
+  # only the matched prefix, so the rest of the path is kept:
+  #   /vget/                         -> /
+  #   /vget/healthz                  -> /healthz
+  #   /vget/auth/google              -> /auth/google
+  #   /vget/jobs/<id>                -> /jobs/<id>
+  #   /vget/jobs/<id>/events         -> /jobs/<id>/events
+  #   /vget/jobs/<id>/file?token=... -> /jobs/<id>/file?token=...
+  # There is no separate location for events or file; both hit this prefix.
+  # = /vget/jobs does not: exact match wins, and a trailing-slash proxy_pass
+  # there would replace the whole URI with / (see vgetJobsProxy).
+  vgetProxy = ''
+    proxy_pass ${vgetUpstream}/;
+  '' + vgetProxyHeaders;
+
+  # Exact location = /vget/jobs. The matched URI is the whole request, so
+  # proxy_pass ${vgetUpstream}/; would forward POST / and the backend 404s.
+  # Replace it with /jobs. The query string is left intact.
+  vgetJobsProxy = ''
+    proxy_pass ${vgetUpstream}/jobs;
+  '' + vgetProxyHeaders;
 
   # Server-Sent Events (/jobs/<id>/events) and large file downloads
   # (/jobs/<id>/file, up to 2 GiB by backend default). No buffering, so progress
@@ -99,7 +119,7 @@ let
   keyFileGuard = pkgs.writeShellScript "api-gateway-keyfile-guard" ''
     if [ ! -e '${cfg.apiKeyFile}' ]; then
       echo "api-gateway: ${cfg.apiKeyFile} missing; api.bitrail.com will answer 401 to every request" >&2
-      install -m 0400 -o root -g nginx /dev/null '${cfg.apiKeyFile}'
+      install -m 0440 -o root -g nginx /dev/null '${cfg.apiKeyFile}'
     fi
   '';
 in
@@ -111,8 +131,8 @@ in
       File with the accepted X-API-Key values, as nginx map entries, one per line:
         "<key>" 1;
       More than one line allows rotation (old and new key both valid).
-      Must be readable by root (nginx reads the config as root); keep it
-      root:nginx 0400. Never commit it.
+      NixOS runs nginx.service as User=nginx, so the file must be group-readable;
+      keep it root:nginx 0440. Never commit it.
     '';
   };
 
@@ -125,6 +145,12 @@ in
   ];
 
   services.nginx = {
+    # 64-char hex keys do not fit nginx's default 64-byte map hash bucket.
+    # mapHashBucketSize, not a line in appendHttpConfig: NixOS emits
+    # `map $http_upgrade` before appendHttpConfig, and nginx rejects
+    # map_hash_bucket_size after that first map ("directive is duplicate").
+    mapHashBucketSize = 128;
+
     # log_format must be defined before the server that names it; it goes in
     # commonHttpConfig like hass_access.
     commonHttpConfig = ''
@@ -164,6 +190,7 @@ in
       limit_conn_zone $api_ext_key zone=api_conn:10m;
 
       # Static API key. The accepted keys come from the secret file, never git.
+      # Bucket size for these keys is services.nginx.mapHashBucketSize above.
       map $http_x_api_key $api_key_ok {
           default 0;
           include ${cfg.apiKeyFile};
@@ -201,21 +228,25 @@ in
         return 404 '{"detail":"not found"}';
       '';
 
+      # Redirect only. Not a proxy: /vget is not matched by the /vget/ prefix.
       locations."= /vget".extraConfig = apiKeyGate + ''
         return 308 /vget/;
       '';
 
+      # Prefix proxy. /vget/jobs/<id>, /events, and /file land here (not the
+      # exact = /vget/jobs location) and keep the path after /vget/.
       locations."/vget/".extraConfig = apiKeyGate + ''
         limit_req zone=api_general burst=100 nodelay;
         limit_req_status 429;
       '' + vgetProxy + vgetStreaming + securityHeaders;
 
       # Creating a job starts a download on the backend: limit it per internet IP.
+      # Exact match, so this is not the prefix proxy: upstream path is /jobs.
       locations."= /vget/jobs".extraConfig = apiKeyGate + ''
         limit_req zone=api_vget_jobs burst=10 nodelay;
         limit_req zone=api_general burst=100 nodelay;
         limit_req_status 429;
-      '' + vgetProxy + vgetStreaming + securityHeaders;
+      '' + vgetJobsProxy + vgetStreaming + securityHeaders;
     };
   };
 };
