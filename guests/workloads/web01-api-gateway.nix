@@ -13,22 +13,25 @@
 # Adding another API later: add a `location /<name>/` block below, modelled on
 # /vget/, with its own upstream.
 #
-# Static API key (Greg, 2026-12-17): every request to api.bitrail.com needs the
-# header `X-API-Key: <key>`, otherwise nginx answers 401 JSON. The keys live in a
-# root-managed file outside git (services.nginx.apiGateway.apiKeyFile), read by the
-# nginx master process as an included map. web01 is a cattle guest with no agenix
-# identity (lib/mkGuest.nix), so a manual root-managed file is the pattern here.
+# Static API key (Greg, 2026-12-17): unknown paths on api.bitrail.com still need
+# the header `X-API-Key: <key>`, otherwise nginx answers 401 JSON. The keys live
+# in a root-managed file outside git (services.nginx.apiGateway.apiKeyFile), read
+# by the nginx master process as an included map. web01 is a cattle guest with no
+# agenix identity (lib/mkGuest.nix), so a manual root-managed file is the pattern
+# here. /vget/ (including = /vget/jobs and GET /vget/healthz) is off that gate:
+# vget-backend enforces Authelia OIDC Bearer auth, and /healthz stays open.
 #
 # Backend service wiring:
 # services.vget-backend is enabled in guests/workloads/web01.nix via
 # inputs.vget.nixosModules.default (flake input `vget` =
 # github:gschwim/VGet/master). It listens on 127.0.0.1:8077 with
-# rootPath = "/vget", maxWorkBytes = 8 GiB, and devAuthBypass = true
-# (loopback only; this file's X-API-Key gate is the access control).
-# The module lives in the VGet repo (options services.vget-backend.*).
-# nixos-configs pulls it in as a flake input; modules receive `inputs`
-# through specialArgs in lib/mkGuest.nix. VGet's own nixpkgs is left as
-# nixpkgs-unstable (no `follows`) so yt-dlp and deno stay current for YouTube.
+# rootPath = "/vget", maxWorkBytes = 8 GiB, devAuthBypass = false, and
+# Authelia OIDC (issuer https://passkey.bitrail.com, audience vget, groups
+# vget/admins). The module lives in the VGet repo (options
+# services.vget-backend.*). nixos-configs pulls it in as a flake input;
+# modules receive `inputs` through specialArgs in lib/mkGuest.nix. VGet's
+# own nixpkgs is left as nixpkgs-unstable (no `follows`) so yt-dlp and deno
+# stay current for YouTube.
 # Update the backend: `nix flake update vget`, commit flake.lock, deploy.
 { config, lib, pkgs, ... }:
 let
@@ -38,8 +41,9 @@ let
   vgetUpstream = "http://127.0.0.1:8077";
 
   # web01 runs with recommendedProxySettings = false, so the proxy headers are
-  # written out (same set as the hass vhost). The key is checked here; the
-  # backend does not need it.
+  # written out (same set as the hass vhost). Authorization is forwarded so
+  # vget-backend can verify the Authelia Bearer token. X-API-Key is stripped:
+  # the backend does not use it.
   vgetProxyHeaders = ''
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -47,6 +51,7 @@ let
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Prefix /vget;
+    proxy_set_header Authorization $http_authorization;
     proxy_set_header X-API-Key "";
     proxy_http_version 1.1;
     proxy_set_header Connection "";
@@ -55,14 +60,14 @@ let
   # Prefix location /vget/ (not exact, not regex). A URI on proxy_pass replaces
   # only the matched prefix, so the rest of the path is kept:
   #   /vget/                         -> /
-  #   /vget/healthz                  -> /healthz
-  #   /vget/auth/google              -> /auth/google
+  #   /vget/auth/me                  -> /auth/me
   #   /vget/jobs/<id>                -> /jobs/<id>
   #   /vget/jobs/<id>/events         -> /jobs/<id>/events
-  #   /vget/jobs/<id>/file?token=... -> /jobs/<id>/file?token=...
+  #   /vget/jobs/<id>/file           -> /jobs/<id>/file
   # There is no separate location for events or file; both hit this prefix.
-  # = /vget/jobs does not: exact match wins, and a trailing-slash proxy_pass
-  # there would replace the whole URI with / (see vgetJobsProxy).
+  # = /vget/jobs and = /vget/healthz do not: exact match wins, and a
+  # trailing-slash proxy_pass there would replace the whole URI with /
+  # (see vgetJobsProxy and the healthz location).
   vgetProxy = ''
     proxy_pass ${vgetUpstream}/;
   '' + vgetProxyHeaders;
@@ -94,9 +99,10 @@ let
   # NOTE: a location that defines its own add_header does NOT inherit the
   # server-level add_header lines (nginx 1.28 has no add_header_inherit), so the
   # four security headers are repeated wherever X-Accel-Buffering is added.
-  # API key gate, placed in every location of this vhost rather than at server
-  # level: extraConfig is emitted into the :80 server too, where a server-level
-  # if would also hit /.well-known/acme-challenge/ and break certificate renewal.
+  # API key gate for unknown paths on this vhost (not /vget/). Placed in the
+  # location rather than at server level: extraConfig is emitted into the :80
+  # server too, where a server-level if would also hit
+  # /.well-known/acme-challenge/ and break certificate renewal.
   # The check runs in the location's rewrite phase, before its return or proxy_pass.
   # default_type sits at location level: nginx rejects it inside an if block
   # ("directive is not allowed here"), so the config would not load.
@@ -229,20 +235,32 @@ in
       '';
 
       # Redirect only. Not a proxy: /vget is not matched by the /vget/ prefix.
-      locations."= /vget".extraConfig = apiKeyGate + ''
+      # No API-key gate: VGet clients follow this to /vget/ and authenticate
+      # with an Authelia Bearer token at the backend.
+      locations."= /vget".extraConfig = ''
         return 308 /vget/;
       '';
 
-      # Prefix proxy. /vget/jobs/<id>, /events, and /file land here (not the
-      # exact = /vget/jobs location) and keep the path after /vget/.
-      locations."/vget/".extraConfig = apiKeyGate + ''
+      # Liveness. Exact match so this is not the prefix proxy. Unauthenticated:
+      # the backend's GET /healthz needs no token, and nginx must not 401 it.
+      locations."= /vget/healthz".extraConfig = ''
+        limit_req zone=api_general burst=100 nodelay;
+        limit_req_status 429;
+        proxy_pass ${vgetUpstream}/healthz;
+      '' + vgetProxyHeaders + securityHeaders;
+
+      # Prefix proxy. /vget/jobs/<id>, /events, /file, and /auth/me land here
+      # (not the exact = /vget/jobs or = /vget/healthz locations) and keep the
+      # path after /vget/. Auth is the backend's OIDC Bearer check.
+      locations."/vget/".extraConfig = ''
         limit_req zone=api_general burst=100 nodelay;
         limit_req_status 429;
       '' + vgetProxy + vgetStreaming + securityHeaders;
 
       # Creating a job starts a download on the backend: limit it per internet IP.
       # Exact match, so this is not the prefix proxy: upstream path is /jobs.
-      locations."= /vget/jobs".extraConfig = apiKeyGate + ''
+      # Auth is the backend's OIDC Bearer check.
+      locations."= /vget/jobs".extraConfig = ''
         limit_req zone=api_vget_jobs burst=10 nodelay;
         limit_req zone=api_general burst=100 nodelay;
         limit_req_status 429;
