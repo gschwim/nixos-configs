@@ -16,24 +16,26 @@
   services.journald.extraConfig = "SystemMaxUse=500M";
 
   systemd.services.grokbot-sand-update-cleanup = {
-    description = "Delete leftover Grok Bot .sand-update-* dirs older than 24h, keeping the newest";
-    path = [ pkgs.coreutils pkgs.findutils ];
+    description = "Delete leftover Grok Bot .sand-update-* dirs and stale appimage-run unpack dirs older than 24h, keeping the newest";
+    path = [ pkgs.coreutils pkgs.findutils pkgs.gnugrep ];
     serviceConfig = {
       Type = "oneshot";
       Nice = 10;
       PrivateTmp = true;
       ProtectSystem = "strict";
       ProtectHome = false;
-      ReadWritePaths = [ "/home/schwim/grokbot" ];
+      ReadWritePaths = [
+        "/home/schwim/grokbot"
+        "/home/schwim/.cache/appimage-run"
+      ];
       NoNewPrivileges = true;
     };
     script = ''
       set -euo pipefail
       base=/home/schwim/grokbot
       if [ ! -d "$base" ]; then
-        echo "grokbot-sand-update-cleanup: $base does not exist; nothing to do"
-        exit 0
-      fi
+        echo "grokbot-sand-update-cleanup: $base does not exist; skipping .sand-update-* cleanup"
+      else
 
       newest=
       newest_mtime=0
@@ -49,8 +51,7 @@
 
       if [ "$count" -eq 0 ]; then
         echo "grokbot-sand-update-cleanup: no .sand-update-* directories found"
-        exit 0
-      fi
+      else
 
       echo "grokbot-sand-update-cleanup: found $count dir(s); newest is $newest"
       now=$(date +%s)
@@ -80,6 +81,80 @@
       done < <(find "$base" -maxdepth 1 -mindepth 1 -type d -name '.sand-update-*' -print0)
 
       echo "grokbot-sand-update-cleanup: done; deleted $deleted dir(s)"
+      fi
+      fi
+
+      # 2026-12-19: prune stale unpacked AppImage dirs under ~/.cache/appimage-run
+      # (one ~400M dir per AppImage hash; old ones pile up after app updates).
+      # Always keep the newest dir by mtime and any dir a running process uses.
+      ai=/home/schwim/.cache/appimage-run
+      if [ ! -d "$ai" ]; then
+        echo "grokbot-sand-update-cleanup: $ai does not exist; skipping appimage-run cleanup"
+        exit 0
+      fi
+
+      inuse=$(mktemp)
+      trap 'rm -f "$inuse"' EXIT
+      for f in /proc/[0-9]*/maps; do
+        grep -o -- "$ai/[^/[:space:]]*" "$f" 2>/dev/null || true
+      done >> "$inuse"
+      for l in /proc/[0-9]*/exe /proc/[0-9]*/cwd; do
+        t=$(readlink "$l" 2>/dev/null || true)
+        case "$t" in "$ai"/*) printf '%s\n' "$t" ;; esac
+      done >> "$inuse"
+      for l in /proc/[0-9]*/fd/*; do
+        t=$(readlink "$l" 2>/dev/null || true)
+        case "$t" in "$ai"/*) printf '%s\n' "$t" ;; esac
+      done >> "$inuse"
+
+      ai_newest=
+      ai_newest_mtime=0
+      ai_count=0
+      while IFS= read -r -d $'\0' path; do
+        ai_count=$((ai_count + 1))
+        mtime=$(stat -c %Y "$path")
+        if [ "$mtime" -ge "$ai_newest_mtime" ]; then
+          ai_newest_mtime=$mtime
+          ai_newest=$path
+        fi
+      done < <(find "$ai" -maxdepth 1 -mindepth 1 -type d -print0)
+
+      if [ "$ai_count" -eq 0 ]; then
+        echo "grokbot-sand-update-cleanup: no appimage-run directories found"
+        exit 0
+      fi
+
+      echo "grokbot-sand-update-cleanup: appimage-run: found $ai_count dir(s); newest is $ai_newest"
+      now=$(date +%s)
+      cutoff=$((now - 86400))
+      ai_deleted=0
+      while IFS= read -r -d $'\0' path; do
+        case "$path" in
+          "$ai"/?*) ;;
+          *)
+            echo "grokbot-sand-update-cleanup: refusing unexpected path: $path"
+            exit 1
+            ;;
+        esac
+        if [ "$path" = "$ai_newest" ]; then
+          echo "grokbot-sand-update-cleanup: appimage-run keep (newest): $path"
+          continue
+        fi
+        if grep -q -- "^$path\(/\|$\)" "$inuse"; then
+          echo "grokbot-sand-update-cleanup: appimage-run keep (in use): $path"
+          continue
+        fi
+        mtime=$(stat -c %Y "$path")
+        if [ "$mtime" -lt "$cutoff" ]; then
+          echo "grokbot-sand-update-cleanup: appimage-run deleting (older than 24h): $path"
+          rm -rf -- "$path"
+          ai_deleted=$((ai_deleted + 1))
+        else
+          echo "grokbot-sand-update-cleanup: appimage-run keep (newer than 24h): $path"
+        fi
+      done < <(find "$ai" -maxdepth 1 -mindepth 1 -type d -print0)
+
+      echo "grokbot-sand-update-cleanup: appimage-run done; deleted $ai_deleted dir(s)"
     '';
   };
 

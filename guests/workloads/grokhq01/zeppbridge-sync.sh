@@ -295,3 +295,34 @@ if [[ "$json_rc" -ne 0 || "$csv_rc" -ne 0 || ! -s "$OUT/export.json" || ! -s "$O
 fi
 
 echo "zeppbridge-sync: exports under $OUT (fit_rc=$fit_rc)"
+
+# Retention (2026-12-19, Greg: clean up grokhq01 disk instead of expanding it):
+# keep only the latest 7 dated YYYY-MM-DD export folders under OUT_ROOT.
+# Only immediate subdirectories whose name is strictly YYYY-MM-DD are ever
+# considered; anything else in OUT_ROOT is left alone. A prune failure is
+# logged but does not fail the sync.
+prune_old_exports() {
+  local keep=7
+  local -a dated=() old=()
+  local name
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+    [[ -d "$OUT_ROOT/$name" && ! -L "$OUT_ROOT/$name" ]] || continue
+    dated+=("$name")
+  done < <(find "$OUT_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort)
+  if (( ${#dated[@]} <= keep )); then
+    echo "zeppbridge-sync: retention: ${#dated[@]} dated folder(s), nothing to prune (keep $keep)"
+    return 0
+  fi
+  old=("${dated[@]:0:${#dated[@]}-keep}")
+  for name in "${old[@]}"; do
+    [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "zeppbridge-sync: retention: refusing unexpected name $name" >&2; continue; }
+    if rm -rf --one-file-system -- "${OUT_ROOT:?}/$name"; then
+      echo "zeppbridge-sync: retention: pruned $OUT_ROOT/$name"
+    else
+      echo "zeppbridge-sync: retention: failed to prune $OUT_ROOT/$name" >&2
+    fi
+  done
+  echo "zeppbridge-sync: retention: pruned ${#old[@]} folder(s); kept ${dated[*]: -keep}"
+}
+prune_old_exports || echo "zeppbridge-sync: retention prune failed (ignored)" >&2
