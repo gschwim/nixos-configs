@@ -169,12 +169,21 @@ in
         ];
       };
 
-      session.cookies = [
-        {
-          domain       = "bitrail.com";
-          authelia_url = "https://passkey.bitrail.com";
-        }
-      ];
+      session = {
+        # 4.39.19 duration syntax: y/M/w/d/h/m/s (ParseDurationString).
+        # Cookie values inherit these session-level defaults.
+        # remember_me overrides expiration and disables inactivity when checked;
+        # passkey login currently always remembers the session.
+        expiration  = "1y";
+        inactivity  = "90d";
+        remember_me = "1y";
+        cookies = [
+          {
+            domain       = "bitrail.com";
+            authelia_url = "https://passkey.bitrail.com";
+          }
+        ];
+      };
 
       regulation = {
         max_retries = 3;
@@ -191,6 +200,16 @@ in
       identity_providers.oidc = {
         # hmac_secret and jwks come from the NixOS secrets.*File options
         # (env + a template config file). Do not put them in this attrset.
+
+        # 4.39.19: custom lifespans live under lifespans.custom.<name> and
+        # are selected per client with lifespan = "<name>". Refresh tokens
+        # rotate on each use (RFC9700), so a 1y refresh_token lifespan slides
+        # for as long as VGet keeps refreshing.
+        lifespans.custom.vget = {
+          refresh_token = "1y";
+          access_token  = "1h";
+          id_token      = "1h";
+        };
 
         authorization_policies.vget = {
           default_policy = "deny";
@@ -224,9 +243,15 @@ in
               "http://localhost:8765/callback"
               "https://api.bitrail.com/vget/auth/callback"
             ];
-            scopes = [ "openid" "profile" "email" "groups" ];
-            grant_types    = [ "authorization_code" ];
+            scopes = [ "openid" "profile" "email" "groups" "offline_access" ];
+            grant_types    = [ "authorization_code" "refresh_token" ];
             response_types = [ "code" ];
+            lifespan       = "vget";
+            # 4.39.19 defaults access_token_signed_response_alg to "none"
+            # (opaque tokens). RS256 issues RFC9068 JWT access tokens that a
+            # resource server can verify against /jwks.json. ID tokens are
+            # already RS256 by default.
+            access_token_signed_response_alg = "RS256";
             # query is required for native/desktop loopback and custom-scheme
             # callbacks; form_post covers a browser POST callback.
             response_modes = [ "query" "form_post" ];
