@@ -113,7 +113,7 @@ in
   # web01-crowdsec.nix: CrowdSec + iptables firewall bouncer.
   # web01-api-gateway.nix: api.bitrail.com gateway (api.bitrail.com/vget/ -> VGet backend).
   # web01-authelia.nix: standalone Authelia portal at passkey.bitrail.com (loopback :9091).
-  # inputs.vget.nixosModules.default: services.vget-backend (loopback :8077).
+  # inputs.vget.nixosModules.default: services.vget-backend (loopback :8077, Authelia OIDC).
   imports = [
     ./7e7-contact.nix
     ./web01-hass-proxy.nix
@@ -123,13 +123,17 @@ in
     inputs.vget.nixosModules.default
   ];
 
-  # Loopback only. web01-api-gateway.nix is the X-API-Key gate in front of it.
+  # Loopback only. nginx on this host proxies api.bitrail.com/vget/ here and
+  # forwards Authorization; the backend verifies Authelia Bearer tokens.
   services.vget-backend = {
     enable = true;
     listenAddress = "127.0.0.1";
     port = 8077;
     rootPath = "/vget";
-    devAuthBypass = true;      # loopback only, behind web01-api-gateway's X-API-Key gate
+    devAuthBypass = false;
+    oidcIssuer = "https://passkey.bitrail.com";
+    oidcAudience = "vget";
+    oidcAllowedGroups = [ "vget" "admins" ];
     maxWorkBytes = 8589934592; # 8 GiB work-dir cap
   };
 
