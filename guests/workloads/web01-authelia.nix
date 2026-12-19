@@ -84,7 +84,7 @@ in
     "d /etc/authelia 0750 root authelia-main -"
     "d ${secretsDir} 0750 authelia-main authelia-main -"
     # StateDirectory=authelia-main already creates ${stateDir} 0700.
-    # users.yml, db.sqlite3, and notification.txt live there, outside git.
+    # users.yml and db.sqlite3 live there, outside git.
   ];
 
   systemd.services.authelia-main = {
@@ -193,9 +193,23 @@ in
 
       storage.local.path = "${stateDir}/db.sqlite3";
 
-      # Filesystem notifier: no SMTP secrets needed to stand the portal up.
-      # Registration / reset messages land in notification.txt (mode 0600).
-      notifier.filesystem.filename = "${stateDir}/notification.txt";
+      # SMTP notifier: zimbra01 (172.16.4.105:25), STARTTLS, unauthenticated
+      # local delivery for @bitrail.com and @7e7.co users. Authelia allows
+      # only one notifier. zimbra01 presents a self-signed cert
+      # (CN=zimbra01.local, SAN=DNS:zimbra01.local, CA:FALSE), so skip_verify
+      # is set and server_name matches the cert. STARTTLS stays required
+      # (disable_require_tls / disable_starttls unset). External-domain users
+      # in the future would need authenticated submission on port 587, or
+      # adding web01 to Zimbra mynetworks.
+      notifier.smtp = {
+        address    = "smtp://172.16.4.105:25";
+        sender     = "Authelia <authelia@bitrail.com>";
+        identifier = "web01.bitrail.com";
+        tls = {
+          server_name = "zimbra01.local";
+          skip_verify = true;
+        };
+      };
 
       identity_providers.oidc = {
         # hmac_secret and jwks come from the NixOS secrets.*File options
