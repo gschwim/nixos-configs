@@ -307,11 +307,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797697443,
-        "narHash": "sha256-vMhSX10nA7b0h4GaLMDzBWFraathstRpArykDJ4P2Os=",
+        "lastModified": 1797714444,
+        "narHash": "sha256-DvMQzNfzjV60ym6RUTDHvVuVnj0ewL87ngYUvDHONfU=",
         "owner": "gschwim",
         "repo": "VGet",
-        "rev": "9505bdd9c0acf68a9f7021fbfa0c3cd23f69d6d6",
+        "rev": "88183a66d9f0a125f437f7964a2a3160b5cd55c9",
         "type": "github"
       },
       "original": {
