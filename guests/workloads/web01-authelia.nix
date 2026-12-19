@@ -16,6 +16,7 @@
 #   /etc/authelia/secrets/session_secret             0400 authelia-main:authelia-main
 #   /etc/authelia/secrets/oidc_hmac_secret           0400 authelia-main:authelia-main
 #   /etc/authelia/secrets/oidc_issuer_private_key    0400 authelia-main:authelia-main
+#   /etc/authelia/secrets/smtp_password              0400 authelia-main:authelia-main
 #   /var/lib/authelia-main/users.yml                 0600 authelia-main:authelia-main
 # Never commit any secret or password hash.
 #
@@ -65,6 +66,7 @@ let
       ${secretsDir}/session_secret \
       ${secretsDir}/oidc_hmac_secret \
       ${secretsDir}/oidc_issuer_private_key \
+      ${secretsDir}/smtp_password \
       ${stateDir}/users.yml
     do
       if [ ! -r "$f" ]; then
@@ -90,6 +92,8 @@ in
   systemd.services.authelia-main = {
     preStart = lib.mkBefore "${secretGuard}";
     # users.yml is provisioned after the unit exists; restart once it lands.
+    # SMTP submission password (KeePass "Pepper Bitrail IMAP+SMTP"), provisioned outside git.
+    environment.AUTHELIA_NOTIFIER_SMTP_PASSWORD_FILE = "${secretsDir}/smtp_password";
     unitConfig.ConditionPathExists = [
       "${secretsDir}/jwt_secret"
       "${stateDir}/users.yml"
@@ -193,16 +197,19 @@ in
 
       storage.local.path = "${stateDir}/db.sqlite3";
 
-      # SMTP notifier: zimbra01 (172.16.4.105:25), STARTTLS, unauthenticated
-      # local delivery for @bitrail.com and @7e7.co users. Authelia allows
-      # only one notifier. zimbra01 presents a self-signed cert
+      # SMTP notifier: zimbra01 (172.16.4.105:587) authenticated submission,
+      # STARTTLS, as pepper@bitrail.com. Unauthenticated port 25 from web01
+      # failed SPF and DMARC (bitrail.com publishes p=reject), so Zimbra filed
+      # the mail as Junk (DMARC_FAIL_REJECT=9). Authelia allows only one
+      # notifier. zimbra01 presents a self-signed cert
       # (CN=zimbra01.local, SAN=DNS:zimbra01.local, CA:FALSE), so skip_verify
       # is set and server_name matches the cert. STARTTLS stays required
-      # (disable_require_tls / disable_starttls unset). External-domain users
-      # in the future would need authenticated submission on port 587, or
-      # adding web01 to Zimbra mynetworks.
+      # (disable_require_tls / disable_starttls unset). The password is read
+      # from smtp_password via AUTHELIA_NOTIFIER_SMTP_PASSWORD_FILE (set on
+      # systemd.services.authelia-main below), never from the nix store.
       notifier.smtp = {
-        address    = "smtp://172.16.4.105:25";
+        address    = "submission://172.16.4.105:587";
+        username   = "pepper@bitrail.com";
         sender     = "Authelia <authelia@bitrail.com>";
         identifier = "web01.bitrail.com";
         tls = {
