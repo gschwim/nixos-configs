@@ -317,7 +317,7 @@ prune_old_exports() {
   old=("${dated[@]:0:${#dated[@]}-keep}")
   for name in "${old[@]}"; do
     [[ "$name" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "zeppbridge-sync: retention: refusing unexpected name $name" >&2; continue; }
-    if rm -rf --one-file-system -- "$OUT_ROOT/$name"; then
+    if rm -rf --one-file-system -- "${OUT_ROOT:?}/$name"; then
       echo "zeppbridge-sync: retention: pruned $OUT_ROOT/$name"
     else
       echo "zeppbridge-sync: retention: failed to prune $OUT_ROOT/$name" >&2
