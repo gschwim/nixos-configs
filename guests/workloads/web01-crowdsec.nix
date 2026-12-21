@@ -71,6 +71,83 @@ in
           filenames = [ "/var/log/nginx/*access.log" ];
           labels.type = "nginx";
         }
+        # Authelia (passkey.bitrail.com) logs failed 1FA / 2FA / passkey attempts to the
+        # journal with the real client IP in remote_ip= (nginx overwrites X-Forwarded-For).
+        # type "authelia" (not "syslog") makes non-syslog set evt.Parsed.program=authelia,
+        # which the bitrail/authelia-logs parser below matches on.
+        # Starts at the journal tail: history is not replayed on (re)start.
+        {
+          source = "journalctl";
+          journalctl_filter = [ "_SYSTEMD_UNIT=authelia-main.service" ];
+          labels.type = "authelia";
+        }
+      ];
+
+      # Authelia log parser, modelled on the hub's LePresidente/authelia-logs (collection
+      # LePresidente/authelia) but declared locally and extended: the hub grok only accepts
+      # (1FA|Duo|TOTP|U2F), so failed "Passkey" and "WebAuthn" attempts (Authelia 4.39 auth
+      # types) were not counted. Adds Passkey, WebAuthn and Password.
+      #   Unsuccessful 1FA authentication attempt by user 'x'          -> auth_failed
+      #   Unsuccessful TOTP|WebAuthn|Passkey ... by user 'x' [and they are banned until ...]
+      #   Unsuccessful 1FA authentication attempt by user ''  + the companion line
+      #   Error occurred getting details for user with username input 'x' ... (unknown user)
+      # The empty-user line itself is not counted, so an unknown-user attempt counts once.
+      parsers.s01Parse = [
+        {
+          name = "bitrail/authelia-logs";
+          description = "Parse Authelia logs (journal of authelia-main.service)";
+          filter = "evt.Parsed.program == 'authelia'";
+          pattern_syntax = {
+            AUTHELIA_USER = "%{EMAILADDRESS}|%{USERNAME}";
+          };
+          nodes = [
+            {
+              filter = ''TrimSpace(evt.Parsed.message) not startsWith "{" && ParseKV(evt.Parsed.message, evt.Unmarshaled, "authelia") in ["", nil]'';
+              statics = [ { meta = "log_format"; value = "CLF"; } ];
+            }
+            {
+              filter = ''evt.Unmarshaled.authelia == nil && UnmarshalJSON(evt.Parsed.message, evt.Unmarshaled, "authelia") in ["", nil]'';
+              statics = [ { meta = "log_format"; value = "JSON"; } ];
+            }
+            {
+              grok = {
+                pattern = "%{WORD:auth_status} (1FA|Passkey|Password|Duo|TOTP|U2F|WebAuthn) authentication attempt (made )?by user '(%{AUTHELIA_USER:user})?'";
+                expression = "evt.Unmarshaled.authelia.msg";
+              };
+              statics = [
+                {
+                  meta = "log_type";
+                  expression = ''evt.Parsed.auth_status == "Unsuccessful" && (evt.Parsed.user not in ["", nil]) ? "auth_failed" : (evt.Parsed.auth_status == "Successful" ? "auth_success" : nil)'';
+                }
+              ];
+            }
+            {
+              grok = {
+                pattern = "Error .* getting details for user with username input '%{AUTHELIA_USER:user}'.*";
+                expression = "evt.Unmarshaled.authelia.msg";
+              };
+              statics = [ { meta = "log_type"; value = "auth_failed"; } ];
+            }
+            {
+              grok = {
+                pattern = "^Failed to parse %{WORD:auth_type} request body$";
+                expression = "evt.Unmarshaled.authelia.msg";
+              };
+              statics = [ { meta = "log_type"; value = "auth_failed"; } ];
+            }
+            {
+              filter = "evt.Unmarshaled.authelia != nil";
+              onsuccess = "next_stage";
+              statics = [ { meta = "service"; value = "authelia"; } ];
+            }
+          ];
+          statics = [
+            { meta = "user"; expression = "evt.Parsed.user"; }
+            { meta = "target_user"; expression = "evt.Parsed.user"; }
+            { target = "evt.StrTime"; expression = "evt.Unmarshaled.authelia.time"; }
+            { meta = "source_ip"; expression = "evt.Unmarshaled.authelia.remote_ip"; }
+          ];
+        }
       ];
 
       # Never alert on loopback or the infrastructure network (LAN + hairpin source 172.16.0.254).
@@ -115,6 +192,48 @@ in
           blackhole = "5m";
           labels = { service = "http"; type = "dos"; remediation = true; };
         }
+        # Authelia brute force: failed logins (1FA, TOTP, WebAuthn, passkey) from one IP.
+        # Leaky bucket capacity 4: the 5th failure overflows, one failure leaks every 10 min,
+        # so a slow guesser still trips it while a couple of typos do not. nginx already
+        # limits external login POSTs to 1/min (burst 3-5) and Authelia's own regulation
+        # locks after 3 failures in 2 min, so 5 failures means repeated attempts.
+        # Loopback and 172.16.0.0/16 are whitelisted above.
+        {
+          type = "leaky";
+          name = "bitrail/authelia-login-bf";
+          description = "5 failed Authelia logins from one non-local IP (1 leak / 10 min)";
+          filter = "evt.Meta.service == 'authelia' && evt.Meta.log_type == 'auth_failed'";
+          groupby = "evt.Meta.source_ip";
+          capacity = 4;
+          leakspeed = "10m";
+          blackhole = "5m";
+          labels = {
+            service = "authelia";
+            type = "bruteforce";
+            behavior = "http:bruteforce";
+            classification = [ "attack.T1110" ];
+            remediation = true;
+          };
+        }
+        # Username spraying: failures against 5 different usernames from one IP.
+        {
+          type = "leaky";
+          name = "bitrail/authelia-user-enum";
+          description = "Failed Authelia logins for 5 distinct usernames from one non-local IP";
+          filter = "evt.Meta.service == 'authelia' && evt.Meta.log_type == 'auth_failed'";
+          groupby = "evt.Meta.source_ip";
+          distinct = "evt.Meta.target_user";
+          capacity = 4;
+          leakspeed = "10m";
+          blackhole = "5m";
+          labels = {
+            service = "authelia";
+            type = "bruteforce";
+            behavior = "http:bruteforce";
+            classification = [ "attack.T1589" "attack.T1110" ];
+            remediation = true;
+          };
+        }
       ];
 
       # Our scenarios get a 1 h ban; everything else keeps CrowdSec's default 4 h.
@@ -123,6 +242,12 @@ in
         {
           name = "hass_1h_ban";
           filters = [ "Alert.Remediation == true && Alert.GetScope() == 'Ip' && Alert.GetScenario() startsWith 'bitrail/hass-'" ];
+          decisions = [ { type = "ban"; duration = "1h"; } ];
+          on_success = "break";
+        }
+        {
+          name = "authelia_1h_ban";
+          filters = [ "Alert.Remediation == true && Alert.GetScope() == 'Ip' && Alert.GetScenario() startsWith 'bitrail/authelia-'" ];
           decisions = [ { type = "ban"; duration = "1h"; } ];
           on_success = "break";
         }
