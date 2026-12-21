@@ -75,7 +75,7 @@ in
         # real client IP in remote_ip= (nginx overwrites X-Forwarded-For).
         # Read from the log file Authelia writes (web01-authelia.nix: log.file_path), not
         # the journal: crowdsec.service runs with PrivateUsers=true, under which journalctl
-        # cannot see other units' messages and the acquisition fails fatally.
+        # cannot see other units' messages and the acquisition fails.
         # type "authelia" (not "syslog") makes non-syslog set evt.Parsed.program=authelia,
         # which the bitrail/authelia-logs parser below matches on.
         # Starts at the end of the file: history is not replayed on (re)start.
@@ -98,7 +98,7 @@ in
       parsers.s01Parse = [
         {
           name = "bitrail/authelia-logs";
-          description = "Parse Authelia logs (/var/log/authelia/authelia.log)";
+          description = "Parse Authelia logs (journal of authelia-main.service)";
           filter = "evt.Parsed.program == 'authelia'";
           pattern_syntax = {
             AUTHELIA_USER = "%{EMAILADDRESS}|%{USERNAME}";
