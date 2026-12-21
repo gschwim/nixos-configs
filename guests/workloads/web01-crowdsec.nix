@@ -71,14 +71,17 @@ in
           filenames = [ "/var/log/nginx/*access.log" ];
           labels.type = "nginx";
         }
-        # Authelia (passkey.bitrail.com) logs failed 1FA / 2FA / passkey attempts to the
-        # journal with the real client IP in remote_ip= (nginx overwrites X-Forwarded-For).
+        # Authelia (passkey.bitrail.com) logs failed 1FA / 2FA / passkey attempts with the
+        # real client IP in remote_ip= (nginx overwrites X-Forwarded-For).
+        # Read from the log file Authelia writes (web01-authelia.nix: log.file_path), not
+        # the journal: crowdsec.service runs with PrivateUsers=true, under which journalctl
+        # cannot see other units' messages and the acquisition fails fatally.
         # type "authelia" (not "syslog") makes non-syslog set evt.Parsed.program=authelia,
         # which the bitrail/authelia-logs parser below matches on.
-        # Starts at the journal tail: history is not replayed on (re)start.
+        # Starts at the end of the file: history is not replayed on (re)start.
         {
-          source = "journalctl";
-          journalctl_filter = [ "_SYSTEMD_UNIT=authelia-main.service" ];
+          source = "file";
+          filenames = [ "/var/log/authelia/authelia.log" ];
           labels.type = "authelia";
         }
       ];
@@ -95,7 +98,7 @@ in
       parsers.s01Parse = [
         {
           name = "bitrail/authelia-logs";
-          description = "Parse Authelia logs (journal of authelia-main.service)";
+          description = "Parse Authelia logs (/var/log/authelia/authelia.log)";
           filter = "evt.Parsed.program == 'authelia'";
           pattern_syntax = {
             AUTHELIA_USER = "%{EMAILADDRESS}|%{USERNAME}";

@@ -87,7 +87,29 @@ in
     "d ${secretsDir} 0750 authelia-main authelia-main -"
     # StateDirectory=authelia-main already creates ${stateDir} 0700.
     # users.yml and db.sqlite3 live there, outside git.
+    # Authelia log dir + file for CrowdSec (LogsDirectory=authelia below keeps the dir).
+    "d /var/log/authelia 0755 authelia-main authelia-main -"
+    # Pre-created so the file acquisition always finds it; 0644 so crowdsec can read it.
+    "f /var/log/authelia/authelia.log 0644 authelia-main authelia-main -"
   ];
+
+  # /var/log/authelia (0755, owned by authelia-main), writable under ProtectSystem=strict.
+  systemd.services.authelia-main.serviceConfig = {
+    LogsDirectory = "authelia";
+    LogsDirectoryMode = "0755";
+  };
+
+  # Keep /var/log/authelia/authelia.log bounded. copytruncate: Authelia keeps its file
+  # handle open, and CrowdSec's tail re-reads from the start after the truncate.
+  services.logrotate.settings.authelia = {
+    files = "/var/log/authelia/authelia.log";
+    frequency = "weekly";
+    rotate = 4;
+    compress = true;
+    missingok = true;
+    notifempty = true;
+    copytruncate = true;
+  };
 
   systemd.services.authelia-main = {
     preStart = lib.mkBefore "${secretGuard}";
@@ -122,6 +144,12 @@ in
       log = {
         level  = "info";
         format = "text";
+        # Also write a log file that CrowdSec can tail: crowdsec.service runs with
+        # PrivateUsers=true, so a journalctl acquisition cannot read the journal
+        # ("not seeing messages from other users and the system"). keep_stdout keeps
+        # the same lines going to journald as before. See web01-crowdsec.nix.
+        file_path   = "/var/log/authelia/authelia.log";
+        keep_stdout = true;
       };
 
       totp = {
