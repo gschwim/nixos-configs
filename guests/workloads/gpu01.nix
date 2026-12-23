@@ -63,5 +63,69 @@
     jq
   ];
 
-  # Inbound: SSH (22) only, opened by the base sshd.
+  # ── Local AI: Ollama (CUDA) + Open WebUI ──────────────────────────────────
+  # LAN-only (infra100): Ollama API on 11434, Open WebUI in the browser on 8080.
+  # No auth on the Ollama API, so neither port is exposed beyond the LAN.
+  #
+  # Pascal (compute capability 6.1): nixpkgs' default CUDA arch list for 12.8
+  # starts at sm_75 (Turing), so build the CUDA backends for sm_61 only.
+  # Flash attention is left at Ollama's default (off unless supported).
+  services.ollama = {
+    enable       = true;
+    package      = pkgs.ollama-cuda.override { cudaArches = [ "sm_61" ]; };
+    host         = "0.0.0.0";
+    port         = 11434;
+    openFirewall = true;
+  };
+
+  # Native module (open-webui 0.8.12). Talks to the local Ollama only.
+  services.open-webui = {
+    enable       = true;
+    host         = "0.0.0.0";
+    port         = 8080;
+    openFirewall = true;
+    environment.OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+  };
+
+  # Models, declared here and pulled/created by gpu01-ai-models.service at boot
+  # (a no-op once present; needs internet only on first pull):
+  #   bge-m3                    embeddings (1024-dim)
+  #   dolphin3:8b               chat
+  #   dolphin-mistral-nemo:12b  chat, local copy of
+  #                             cognitivecomputations/dolphin-mistral-nemo:12b
+  # The upstream 12B sets PARAMETER num_ctx 128000, whose KV cache needs
+  # ~16 GiB and fails to load on this 16 GiB-RAM guest, so the local copy caps
+  # num_ctx at 8192 (fits 100% on the GPU) and the upstream tag is removed.
+  systemd.services.gpu01-ai-models = {
+    description = "Pull and prepare the gpu01 Ollama models";
+    after       = [ "ollama.service" "network-online.target" ];
+    wants       = [ "ollama.service" "network-online.target" ];
+    wantedBy    = [ "multi-user.target" ];
+    path        = [ config.services.ollama.package ];
+    environment.OLLAMA_HOST = "127.0.0.1:11434";
+    # The ollama CLI aborts when HOME is unset (root systemd services have none).
+    environment.HOME = "/run/gpu01-ai-models";
+    serviceConfig = {
+      Type            = "oneshot";
+      RuntimeDirectory = "gpu01-ai-models";
+      RemainAfterExit = true;
+      Restart         = "on-failure";
+      RestartSec      = "60s";
+    };
+    script = ''
+      ollama pull bge-m3
+      ollama pull dolphin3:8b
+
+      upstream=cognitivecomputations/dolphin-mistral-nemo:12b
+      if ! ollama show dolphin-mistral-nemo:12b >/dev/null 2>&1; then
+        ollama pull "$upstream"
+        printf 'FROM %s\nPARAMETER num_ctx 8192\n' "$upstream"           | ollama create dolphin-mistral-nemo:12b -f -
+      fi
+      if ollama show "$upstream" >/dev/null 2>&1; then
+        ollama rm "$upstream"
+      fi
+    '';
+  };
+
+  # Inbound: SSH (22) from the base sshd, plus Ollama (11434) and Open WebUI (8080).
 }
