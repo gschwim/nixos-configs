@@ -84,6 +84,8 @@
 
         # mail01 — Stalwart + Bulwark on dmz106 (no Docker). See the overlay.
         mail01     = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/mail01 ]; };
+        # gpu01 — GPU compute guest on iris, GTX 1080 Ti (Pascal) passthrough.
+        gpu01      = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/gpu01.nix ]; };
       };
 
       # Exposed so `incus-guest build --extra-module <path>` can layer a
