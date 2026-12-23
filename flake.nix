@@ -79,6 +79,9 @@
         # /etc/nixos. Directory module under guests/workloads/grokhq01.
         # nixpkgs-unstable is referenced only inside that module.
         grokhq01   = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/grokhq01 ]; };
+
+        # gpu01 — GPU compute guest on iris, GTX 1080 Ti (Pascal) passthrough.
+        gpu01      = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/gpu01.nix ]; };
       };
 
       # Exposed so `incus-guest build --extra-module <path>` can layer a
