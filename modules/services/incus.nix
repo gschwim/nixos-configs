@@ -140,6 +140,18 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    # Keep L2-passthrough VM bridges (infra100, cloud104, users1) pure L2.
+    # Without this, br_netfilter pushes bridged frames through the host's IPv4/IPv6
+    # stack and drops routed return traffic whose source IP is this host's own IP
+    # (e.g. a guest on infra100 reaching this host's Incus API on users1 via UniFi).
+    # Load br_netfilter explicitly so systemd-sysctl sees these keys at boot.
+    boot.kernelModules = [ "br_netfilter" ];
+    boot.kernel.sysctl = {
+      "net.bridge.bridge-nf-call-iptables"  = 0;
+      "net.bridge.bridge-nf-call-ip6tables" = 0;
+      "net.bridge.bridge-nf-call-arptables" = 0;
+    };
+
     virtualisation.incus = {
       enable = true;
 
