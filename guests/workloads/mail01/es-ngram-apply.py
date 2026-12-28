@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Idempotently apply a 3-12 char substr_ngram analyzer to Stalwart ES indices.
 
-Safe to re-run. Missing indices are skipped (Stalwart creates them on first
-use). Existing indices that already carry the analyzer are left alone.
+Safe to re-run. Index templates cover newly created st_* indices. Missing
+indices are skipped (Stalwart creates them on first use). Existing indices
+that already carry the analyzer and max_ngram_diff are left alone.
+
+Elasticsearch 7.17 rejects an ngram tokenizer whose max_gram - min_gram
+exceeds index.max_ngram_diff (default 1). 12 - 3 = 9, so every Stalwart
+index and template sets index.max_ngram_diff to 9.
 """
 from __future__ import annotations
 
@@ -16,6 +21,10 @@ from typing import Any
 ES = "http://127.0.0.1:9200"
 INDICES = ("st_email", "st_calendar", "st_contact", "st_file")
 ANALYZER = "substr_ngram"
+MIN_GRAM = 3
+MAX_GRAM = 12
+MAX_NGRAM_DIFF = MAX_GRAM - MIN_GRAM  # 9
+TEMPLATE_PREFIX = "st_substr_ngram"
 TEXT_FIELDS = {
     "st_email": (
         "from",
@@ -45,8 +54,8 @@ ANALYSIS = {
         "tokenizer": {
             ANALYZER: {
                 "type": "ngram",
-                "min_gram": 3,
-                "max_gram": 12,
+                "min_gram": MIN_GRAM,
+                "max_gram": MAX_GRAM,
                 "token_chars": ["letter", "digit"],
             }
         },
@@ -57,6 +66,13 @@ ANALYSIS = {
                 "filter": ["lowercase"],
             }
         },
+    }
+}
+
+INDEX_SETTINGS = {
+    "index": {
+        "max_ngram_diff": MAX_NGRAM_DIFF,
+        "analysis": ANALYSIS["analysis"],
     }
 }
 
@@ -96,6 +112,28 @@ def wait_for_es(timeout: int = 120) -> None:
     raise SystemExit("elasticsearch did not become ready")
 
 
+def mapping_properties(name: str) -> dict[str, Any]:
+    return {
+        field: {"type": "text", "analyzer": ANALYZER, "search_analyzer": ANALYZER}
+        for field in TEXT_FIELDS[name]
+    }
+
+
+def apply_template(name: str) -> None:
+    """Install a composable template so fresh indices get ngrams cleanly."""
+    body = {
+        "index_patterns": [name],
+        "priority": 500,
+        "template": {
+            "settings": INDEX_SETTINGS,
+            "mappings": {"properties": mapping_properties(name)},
+        },
+    }
+    status, resp = request("PUT", f"/_index_template/{TEMPLATE_PREFIX}_{name}", body)
+    if status not in (200, 201):
+        raise SystemExit(f"{name}: index template failed: {resp}")
+
+
 def index_exists(name: str) -> bool:
     status, _ = request("HEAD", f"/{name}")
     if status == 200:
@@ -104,35 +142,39 @@ def index_exists(name: str) -> bool:
     return status == 200
 
 
-def has_analyzer(name: str) -> bool:
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def has_ngram_config(name: str) -> bool:
     status, body = request("GET", f"/{name}/_settings")
     if status != 200:
         return False
     settings = body.get(name, {}).get("settings", {}).get("index", {})
     analyzers = settings.get("analysis", {}).get("analyzer", {})
-    return ANALYZER in analyzers
+    max_diff = _as_int(settings.get("max_ngram_diff"), 1)
+    return ANALYZER in analyzers and max_diff >= MAX_NGRAM_DIFF
 
 
 def apply_index(name: str) -> str:
     if not index_exists(name):
         return "missing"
-    if has_analyzer(name):
+    if has_ngram_config(name):
         return "already"
 
     status, body = request("POST", f"/{name}/_close")
     if status not in (200, 201):
         raise SystemExit(f"{name}: close failed: {body}")
 
-    status, body = request("PUT", f"/{name}/_settings", ANALYSIS)
+    status, body = request("PUT", f"/{name}/_settings", INDEX_SETTINGS)
     if status not in (200, 201):
         request("POST", f"/{name}/_open")
         raise SystemExit(f"{name}: settings failed: {body}")
 
-    properties = {
-        field: {"type": "text", "analyzer": ANALYZER, "search_analyzer": ANALYZER}
-        for field in TEXT_FIELDS[name]
-    }
-    status, body = request("PUT", f"/{name}/_mapping", {"properties": properties})
+    status, body = request("PUT", f"/{name}/_mapping", {"properties": mapping_properties(name)})
     # Mapping updates that only add search_analyzer can succeed; a hard
     # analyzer change on an existing field may be rejected. Settings still
     # carry the analyzer for newly created fields / reindex.
@@ -147,6 +189,8 @@ def apply_index(name: str) -> str:
 
 def main() -> None:
     wait_for_es()
+    for name in INDICES:
+        apply_template(name)
     results = {name: apply_index(name) for name in INDICES}
     print(json.dumps(results, sort_keys=True))
     if all(state == "missing" for state in results.values()):

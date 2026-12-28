@@ -2,4 +2,4 @@
 {"@type":"update","object":"SearchStore","value":{"@type":"ElasticSearch","url":"http://127.0.0.1:9201","numShards":1,"numReplicas":0,"httpAuth":{"@type":"Unauthenticated"}}}
 {"@type":"upsert","object":"MtaRoute","matchOn":["name"],"value":{"zimbra":{"@type":"Relay","name":"zimbra","host":"172.16.4.105","port":25,"protocol":"smtp","implicitTls":false,"allowInvalidCerts":true}}}
 {"@type":"update","object":"MtaOutboundStrategy","value":{"route":{"match":{"0":{"if":"is_local_address(rcpt)","then":"'local'"},"1":{"if":"is_local_domain(rcpt_domain)","then":"'zimbra'"}},"else":"'zimbra'"}}}
-{"@type":"update","object":"Http","value":{"useXForwarded":true}}
+{"@type":"update","object":"Http","value":{"clientIpSource":"xForwardedFor"}}

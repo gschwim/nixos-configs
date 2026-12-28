@@ -216,7 +216,6 @@ in
     extraConf = ''
       xpack.security.enabled: false
       http.host: 127.0.0.1
-      network.host: 127.0.0.1
     '';
   };
 
