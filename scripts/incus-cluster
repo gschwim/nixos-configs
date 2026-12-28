@@ -132,8 +132,8 @@ EOF
 
   # Join-time member_config: ALL per-member keys incus prompts for in interactive
   # `incus admin init` — the complete set is mandatory. For our cluster that's
-  # storage-pool default {source, zfs.pool_name} + network infra100
-  # bridge.external_interfaces. The set must be COMPLETE: an incomplete storage
+  # storage-pool default {source, zfs.pool_name} + L2 network
+  # bridge.external_interfaces (infra100/cloud104/dmz106). The set must be COMPLETE: an incomplete storage
   # member_config (e.g. omitting zfs.pool_name) breaks the whole
   # "initialize storage pools and networks" phase and surfaces as a misleading
   # "Network not found" on the first network. The descriptor (built in
@@ -150,7 +150,7 @@ EOF
   pool=$(jq -r '.memberConfig[] | select(.entity == "storage-pool" and .key == "source") | .value' "$DESC" | head -1)
   [ -n "$pool" ] && [ "$pool" != "null" ] || die "could not determine ZFS storage pool source from $DESC"
 
-  # The cluster's managed bridge names (from the seed — incusbr0/infra100/cloud104…).
+  # The cluster's managed bridge names (from the seed — incusbr0/infra100/cloud104/dmz106…).
   # We delete any LEFTOVER local devices with these names before joining: a
   # stale unmanaged bridge from this node's prior standalone preseed makes the
   # join's network creation roll back and fail with "Network not found". Host
@@ -246,7 +246,7 @@ EOF
   clustered || die "join preseed ran without error but this node is NOT a cluster member (incus query /1.0/cluster shows disabled). Check the seed's 'incus cluster list'."
 
   # Per-member network trunk(s) were supplied in the join member_config, so the
-  # infra100 bridge already has its external interface. Nothing to apply here.
+  # L2 bridges already have their external interfaces. Nothing to apply here.
 
   # Join succeeded — re-enable the preseed service. Future preseed runs (e.g.
   # after nixos-rebuild) update existing resources, a no-op for most keys.

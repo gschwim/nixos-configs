@@ -30,7 +30,7 @@ let
   # the whole "initialize storage pools and networks" join phase. For the ZFS
   # 'default' pool that's BOTH `source` and `zfs.pool_name` (incus treats them
   # as distinct member-specific keys, even when equal). The L2 bridges' external
-  # trunks (infra100, cloud104) are per-node too (absent on hosts without one).
+  # trunks (infra100, cloud104, dmz106) are per-node too (absent on hosts without one).
   memberConfig =
     [ { entity = "storage-pool"; name = "default"; key = "source";        value = cfg.storagePool; }
       { entity = "storage-pool"; name = "default"; key = "zfs.pool_name"; value = cfg.storagePool; }
@@ -38,12 +38,14 @@ let
     ++ lib.optional (cfg.infra100Trunk != "")
          { entity = "network"; name = "infra100"; key = "bridge.external_interfaces"; value = cfg.infra100Trunk; }
     ++ lib.optional (cfg.cloud104Trunk != "")
-         { entity = "network"; name = "cloud104"; key = "bridge.external_interfaces"; value = cfg.cloud104Trunk; };
+         { entity = "network"; name = "cloud104"; key = "bridge.external_interfaces"; value = cfg.cloud104Trunk; }
+    ++ lib.optional (cfg.dmz106Trunk != "")
+         { entity = "network"; name = "dmz106"; key = "bridge.external_interfaces"; value = cfg.dmz106Trunk; };
 
   # VLAN trunk netdev units to order incus after (cold-boot race fix) — one per
   # configured L2-passthrough trunk on this host.
   trunkUnits = map (t: "${t}-netdev.service")
-    (lib.filter (t: t != "") [ cfg.infra100Trunk cfg.cloud104Trunk ]);
+    (lib.filter (t: t != "") [ cfg.infra100Trunk cfg.cloud104Trunk cfg.dmz106Trunk ]);
 
   # The descriptor surfaced at /etc/incus-cluster.json for the helper + operator.
   clusterDescriptor = name: {
@@ -96,6 +98,23 @@ in {
         "enp3s0.104" on iris).
 
         Empty string (the default) = no trunk on this host: the 'cloud104'
+        bridge is created but carries no external port (inert locally), and no
+        start-order edge is added. Pair this option with a matching
+        `networking.vlans."<trunk>"` declaration on the host.
+      '';
+    };
+
+    dmz106Trunk = lib.mkOption {
+      type        = lib.types.str;
+      default     = "";
+      example     = "dong0.106";
+      description = ''
+        The host's tagged VLAN 106 trunk subif, enslaved into the 'dmz106'
+        L2-passthrough bridge. Identical in shape to infra100Trunk, just a
+        different VLAN/segment (Public DMZ). Set per host (e.g. "dong0.106"
+        on pleiades, "enp3s0.106" on iris).
+
+        Empty string (the default) = no trunk on this host: the 'dmz106'
         bridge is created but carries no external port (inert locally), and no
         start-order edge is added. Pair this option with a matching
         `networking.vlans."<trunk>"` declaration on the host.
@@ -201,6 +220,21 @@ in {
               "bridge.external_interfaces" = cfg.infra100Trunk;
             };
           }
+          {
+            # Pure L2 pass-through for VLAN 106 (Public DMZ) — identical in
+            # shape to infra100, different segment. Enslaves the host's tagged
+            # trunk subif (cfg.dmz106Trunk, set per host); NO IP, NO DHCP, NO
+            # NAT. Instances reach the upstream VLAN 106 gateway (172.16.6.254)
+            # directly; per-instance IPs via cloud-init (use incus-launch).
+            name = "dmz106";
+            type = "bridge";
+            config = {
+              "ipv4.address" = "none";
+              "ipv6.address" = "none";
+            } // lib.optionalAttrs (cfg.dmz106Trunk != "") {
+              "bridge.external_interfaces" = cfg.dmz106Trunk;
+            };
+          }
         ];
 
         profiles = [
@@ -254,12 +288,13 @@ in {
 
           { name = "net-incusbr0"; description = "Attach to default NAT bridge"; devices.eth0 = { type = "nic"; network = "incusbr0"; name = "eth0"; }; }
 
-          # net-infra100 / net-cloud104: attach eth0 to the L2-passthrough bridge.
+          # net-infra100 / net-cloud104 / net-dmz106: attach eth0 to the L2-passthrough bridge.
           # These bridges have NO DHCP, so the profile only does the attachment —
           # the instance still needs its IP/GW/DNS set (via incus-launch's
           # cloud-init, or statically inside the instance).
           { name = "net-infra100"; description = "Attach to infra100 (VLAN 100 L2 pass-through); set IP via incus-launch/cloud-init"; devices.eth0 = { type = "nic"; network = "infra100"; name = "eth0"; }; }
           { name = "net-cloud104"; description = "Attach to cloud104 (VLAN 104 L2 pass-through); set IP via incus-launch/cloud-init"; devices.eth0 = { type = "nic"; network = "cloud104"; name = "eth0"; }; }
+          { name = "net-dmz106"; description = "Attach to dmz106 (VLAN 106 L2 pass-through); set IP via incus-launch/cloud-init"; devices.eth0 = { type = "nic"; network = "dmz106"; name = "eth0"; }; }
 
           # net-users1: users1 is a NixOS-managed bridge (modules/networking/static.nix)
           # over the host's primary NIC — it carries the host's mgmt IP and bridges
@@ -343,7 +378,7 @@ in {
     };
 
     networking.firewall.allowedTCPPorts = [ 8443 ];
-    # The L2-passthrough bridges (infra100, cloud104) are deliberately NOT
+    # The L2-passthrough bridges (infra100, cloud104, dmz106) are deliberately NOT
     # trusted: they sit on shared VLANs, so trusting them would expose this
     # host's services to every device on those VLANs — not just containers we
     # own. Only the host-local NAT bridge is trusted.
