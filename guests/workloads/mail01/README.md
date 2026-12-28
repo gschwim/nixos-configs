@@ -51,8 +51,10 @@ heap, and the unstable pin's `nodejs_26` is 26.14.0, below Bulwark's
   security off, data in `/var/lib/elasticsearch`
 - Fuzzy proxy on `127.0.0.1:9201` → `:9200`, injecting
   `fuzziness: AUTO:5,8` and `prefix_length: 0` into `match` clauses
-- Timer `es-ngram-apply` adds a 3–12 gram `substr_ngram` analyzer on
-  `st_email`, `st_calendar`, `st_contact`, `st_file` once those indices exist
+- Timer `es-ngram-apply` installs `st_substr_ngram_*` index templates and
+  adds a 3–12 gram `substr_ngram` analyzer on `st_email`, `st_calendar`,
+  `st_contact`, `st_file` once those indices exist. Elasticsearch 7.17
+  requires `index.max_ngram_diff: 9` for that gram range.
 - Bulwark on `:3000`
 
 ## Secrets (never in git)
@@ -85,8 +87,9 @@ chmod 600 /var/lib/stalwart-mail/secrets/admin
 4. Write the admin credential file, then:
    `sudo mail01-stalwart-apply`
    That plan sets the listeners, points SearchStore at
-   `http://127.0.0.1:9201`, and relays outbound mail plus unknown
-   local-domain recipients through `172.16.4.105:25`.
+   `http://127.0.0.1:9201`, reads the client IP from `X-Forwarded-For`
+   (`Http.clientIpSource = "xForwardedFor"`), and relays outbound mail
+   plus unknown local-domain recipients through `172.16.4.105:25`.
 5. On each local Domain, set `allowRelaying=true` so split delivery works.
 6. After mail is indexed, the ngram timer patches the ES indices.
 7. `tailscale up` once; login state stays in `/var/lib/tailscale`.
