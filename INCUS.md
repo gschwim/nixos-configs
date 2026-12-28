@@ -9,7 +9,7 @@ Quick reference for launching instances on the incus host. The source of truth f
 | `incusbr0` | NAT bridge | auto | yes | yes | Default isolated network. Containers reach the internet via SNAT; no inbound. |
 | `infra100` | L2 bridge over `<iface>.100` | 172.16.0.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 100). No IP on the bridge, no dnsmasq. Instances reach the upstream gateway 172.16.0.254 directly. |
 | `cloud104` | L2 bridge over `<iface>.104` | 172.16.4.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 104), identical shape to infra100. Upstream gateway 172.16.4.254. |
-| `dmz106` | L2 bridge over `<iface>.106` | 172.16.6.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 106, Public DMZ), identical shape to infra100. Upstream gateway 172.16.6.254. |
+| `dmz106` | L2 bridge over `<iface>.106` | 172.16.6.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 106, Public DMZ), identical shape to infra100. Upstream gateway 172.16.6.254. DNS is that gateway: the DMZ firewall blocks LAN DNS 172.16.1.253. |
 | `users1` | **NixOS-managed** bridge over the host's primary NIC (`enp3s0`/`dong0`) | 172.16.1.0/24 (native VLAN) | from the LAN's DHCP, if any | no | **Not an incus-managed network.** The bridge carries the host's own mgmt IP and bridges the native/untagged VLAN (modules/networking/static.nix). Instances join via the `net-users1` profile (a `bridged` NIC, `parent = users1`). |
 
 ## Profile menu

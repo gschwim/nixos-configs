@@ -27,11 +27,11 @@ the `finn@grokhq01-web01-deploy` key, which this host does not have.
 
 ## nixpkgs-unstable
 
-Flake input `nixpkgs-unstable` is pinned to `c555305170f8` and referenced only
-here: `default.nix` (tailscale) and `derper.nix` (derper). 25.11's tailscale
-is 1.90.9; this pin is 1.104.7. No other host evaluates it. Do not
-`nix flake update` the whole lock; grokhq01 moves with `nixpkgs` (`nixos-25.11`)
-when the fleet does.
+Flake input `nixpkgs-unstable` is pinned to `c555305170f8` and referenced
+here (`default.nix` tailscale, `derper.nix` derper) and by mail01
+(Stalwart 1.x, Node for Bulwark). 25.11's tailscale is 1.90.9; this pin
+is 1.104.7. Do not `nix flake update` the whole lock; grokhq01 moves
+with `nixpkgs` (`nixos-25.11`) when the fleet does.
 
 ## Build
 
