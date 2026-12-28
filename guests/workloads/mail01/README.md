@@ -1,0 +1,106 @@
+# mail01
+
+Named Incus guest breed: `nixosConfigurations.mail01`. Native Stalwart 1.x,
+Elasticsearch, a loopback fuzzy-search proxy, and Bulwark webmail. No Docker.
+
+`lib/mkGuest.nix` already adds `incus-virtual-machine.nix` and
+`guests/base.nix` (admins, SSH keys, home-manager CLI, key-only sshd).
+This directory is the workload. Docker is turned off the same way as web01.
+
+## Live instance
+
+Already launched on pleiades as a `nixos-guest` VM:
+
+- address `172.16.6.105/24` on `dmz106`, gateway `172.16.6.254`
+- 4 vCPU, 16 GiB RAM, 200 GiB ZFS-backed root
+- DNS is the DMZ gateway (`172.16.6.254`); LAN DNS `172.16.1.253` is blocked
+
+Promote in place (same workflow as web01):
+
+```
+nixos-rebuild switch --flake .#mail01 \
+  --target-host finn@172.16.6.105 --sudo
+```
+
+## Versions
+
+| Component | nixos-25.11 pin | nixpkgs-unstable pin `c555305` | Used here |
+| --- | --- | --- | --- |
+| Stalwart | `stalwart-mail` 0.14.1 | `stalwart_1` 1.2.0 | 1.2.0 |
+| stalwart-cli | absent | 2.0.1 | 2.0.1 |
+| Elasticsearch | 7.17.27 | 7.17.27 | 7.17.27 |
+| Node for Bulwark | nodejs_24 | nodejs_24 24.22.3 | 24.22.3 |
+
+25.11's `services.stalwart-mail` writes TOML for 0.14. Stalwart 1.x keeps
+only `config.json` (the RocksDB path) on disk and stores listeners, search,
+and routing in the data store. This overlay therefore runs `stalwart_1`
+under a native systemd unit named `stalwart-mail`, with state in
+`/var/lib/stalwart-mail`.
+
+Bulwark 1.26.2 is the official standalone tarball
+(`bulwark-standalone-1.26.2-linux-amd64.tar.gz`), run with Node against
+`server.js`. A from-source Next.js build is a poorer fit: it needs a 4 GiB
+heap, and the unstable pin's `nodejs_26` is 26.14.0, below Bulwark's
+26.15.1 floor. `nodejs_24` 24.22.3 meets the floor.
+
+## Services
+
+- Stalwart HTTP/JMAP/CalDAV/CardDAV `:8080`, SMTP `:25`, submission
+  `:587` / `:465`, IMAPS `:993`
+- Elasticsearch single-node on `127.0.0.1:9200`, heap 1–2 GiB, xpack
+  security off, data in `/var/lib/elasticsearch`
+- Fuzzy proxy on `127.0.0.1:9201` → `:9200`, injecting
+  `fuzziness: AUTO:5,8` and `prefix_length: 0` into `match` clauses
+- Timer `es-ngram-apply` adds a 3–12 gram `substr_ngram` analyzer on
+  `st_email`, `st_calendar`, `st_contact`, `st_file` once those indices exist
+- Bulwark on `:3000`
+
+## Secrets (never in git)
+
+Mode 600, outside the Nix store:
+
+```
+# Bulwark session secret (>= 32 chars)
+install -d -m 0750 -o bulwark -g bulwark /var/lib/bulwark
+openssl rand -base64 32 > /var/lib/bulwark/session-secret
+chown bulwark:bulwark /var/lib/bulwark/session-secret
+chmod 600 /var/lib/bulwark/session-secret
+
+# Stalwart admin, after the setup wizard or recovery bootstrap:
+#   user:password
+install -d -m 0750 -o root -g stalwart-mail /var/lib/stalwart-mail/secrets
+# write /var/lib/stalwart-mail/secrets/admin then:
+chmod 600 /var/lib/stalwart-mail/secrets/admin
+```
+
+`bulwark.service` stays down until the session-secret file exists.
+
+## First boot
+
+1. Rebuild mail01.
+2. Seed the Bulwark session secret and restart `bulwark`.
+3. Open Stalwart's setup wizard on `:8080` (firewall: web01 only) or
+   complete recovery-mode bootstrap. `config.json` already points RocksDB
+   at `/var/lib/stalwart-mail/db`.
+4. Write the admin credential file, then:
+   `sudo mail01-stalwart-apply`
+   That plan sets the listeners, points SearchStore at
+   `http://127.0.0.1:9201`, and relays outbound mail plus unknown
+   local-domain recipients through `172.16.4.105:25`.
+5. On each local Domain, set `allowRelaying=true` so split delivery works.
+6. After mail is indexed, the ngram timer patches the ES indices.
+7. `tailscale up` once; login state stays in `/var/lib/tailscale`.
+
+Listener changes need `systemctl restart stalwart-mail`.
+
+At MX cutover, set `openPublicMailPorts = true` in `default.nix` and
+rebuild. Until then, TCP 25 is accepted only from zimbra01.
+
+## Firewall
+
+Default-deny inbound.
+
+- TCP 22 from `172.16.0.0/24` and Tailscale
+- TCP 25 from zimbra01 `172.16.4.105`
+- TCP 3000 and 8080 from web01 `172.16.0.240`
+- Public 25/465/587/993 only when `openPublicMailPorts` is true

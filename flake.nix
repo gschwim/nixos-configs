@@ -4,9 +4,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
-    # grokhq01 only. 25.11 ships tailscale 1.90.9; this pin is the rev grokhq01
-    # already runs (tailscale 1.104.7 and its derper). No `follows`. Nothing
-    # outside guests/workloads/grokhq01 may reference it.
+    # grokhq01 (tailscale/derper) and mail01 (Stalwart 1.x, stalwart-cli,
+    # Node for Bulwark). 25.11 ships tailscale 1.90.9 and stalwart-mail
+    # 0.14.1; this pin is the rev grokhq01 already runs (tailscale 1.104.7)
+    # and carries stalwart_1 1.2.0. No `follows`. Nothing outside
+    # guests/workloads/grokhq01 and guests/workloads/mail01 may reference it.
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
 
     disko = {
@@ -79,6 +81,9 @@
         # /etc/nixos. Directory module under guests/workloads/grokhq01.
         # nixpkgs-unstable is referenced only inside that module.
         grokhq01   = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/grokhq01 ]; };
+
+        # mail01 — Stalwart + Bulwark on dmz106 (no Docker). See the overlay.
+        mail01     = mkGuest { system = "x86_64-linux"; extraModules = [ ./guests/workloads/mail01 ]; };
       };
 
       # Exposed so `incus-guest build --extra-module <path>` can layer a

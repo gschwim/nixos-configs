@@ -1,0 +1,302 @@
+# mail01 — Stalwart + Bulwark mail guest on dmz106.
+# Breed: guests/base.nix + this directory. Flake attr `mail01`.
+#
+# mkGuest already imports incus-virtual-machine.nix and guests/base.nix
+# (cloud-init + networkd, key-only sshd, Docker default-on, my.host.role =
+# "server", fleet admin keys, /etc/nixos-host-info). This overlay pins the
+# hostname, turns Docker off, and adds the native mail stack.
+#
+# Live instance (already launched on pleiades):
+#   172.16.6.105/24 on dmz106, gw 172.16.6.254, 4 vCPU, 16 GiB RAM,
+#   200 GiB ZFS-backed root. DNS on dmz106 is the gateway (LAN DNS
+#   172.16.1.253 is blocked from the DMZ).
+#
+# Promote / rebuild (same workflow as web01):
+#   nixos-rebuild switch --flake .#mail01 \
+#     --target-host finn@172.16.6.105 --sudo
+#
+# HTTPS termination sits on web01, which reverse-proxies Bulwark (:3000)
+# and Stalwart HTTP/JMAP/CalDAV/CardDAV (:8080). During the zimbra01
+# migration, outbound mail and unknown local-domain recipients relay
+# through 172.16.4.105:25.
+#
+# Packages:
+#   nixos-25.11 (flake nixpkgs b77b3de): stalwart-mail 0.14.1, elasticsearch
+#     7.17.27. 0.14.1 is too old for Bulwark 1.26 (needs Stalwart >= 1.0.3)
+#     and still uses the TOML services.stalwart-mail module.
+#   nixpkgs-unstable pin c555305: stalwart_1 1.2.0, stalwart-cli 2.0.1,
+#     nodejs_24 24.22.3. Stalwart 1.x stores config in RocksDB; the 25.11
+#     module cannot drive it, so this overlay runs a native systemd unit.
+#   Elasticsearch stays on 25.11's 7.17.27 (unstable still ships 7.17 only).
+{ config, lib, pkgs, inputs, ... }:
+let
+  pkgsUnstable = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+
+  # Flip to true at MX cutover to open 25/465/587/993 on every interface.
+  openPublicMailPorts = false;
+
+  secretsDir = "/var/lib/stalwart-mail/secrets";
+  bulwarkSecret = "/var/lib/bulwark/session-secret";
+
+  # Public JMAP URL browsers use. web01 terminates HTTPS and proxies to
+  # mail01:8080. Browsers talk to Stalwart directly (Bulwark does not
+  # reverse-proxy mailbox traffic). Change this if the public hostname
+  # is not email.bitrail.com.
+  jmapPublicUrl = "https://email.bitrail.com";
+
+  bulwarkStandalone = pkgsUnstable.stdenv.mkDerivation {
+    pname = "bulwark-webmail";
+    version = "1.26.2";
+    src = pkgsUnstable.fetchurl {
+      url = "https://github.com/bulwarkmail/webmail/releases/download/1.26.2/bulwark-standalone-1.26.2-linux-amd64.tar.gz";
+      hash = "sha256-OuWdj6ZmPDZ9GMgx21x9VDKTr1+a7UOD60j/cm1aj2o=";
+    };
+    nativeBuildInputs = [
+      pkgsUnstable.autoPatchelfHook
+      pkgsUnstable.makeWrapper
+    ];
+    buildInputs = [
+      pkgsUnstable.stdenv.cc.cc.lib
+      pkgsUnstable.nodejs_24
+    ];
+    dontBuild = true;
+    # The official standalone tarball is the supported Node deployment
+    # (docs.bulwarkmail.org/deployment/manual). A from-source Next.js 16
+    # build needs a 4 GiB heap, Node 22.23.4+/24.22.1+/26.15.1+, and a
+    # lockfile rebuild; 25.11's nodejs tops out at 24.x and the unstable
+    # pin's nodejs_26 is 26.14.0 (below Bulwark's 26.15.1 floor).
+    # nodejs_24 on this pin is 24.22.3, which meets the floor.
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/lib/bulwark $out/bin
+      # fetchurl unpacks the tarball with source root bulwark-standalone/.
+      cp -a . $out/lib/bulwark/
+      # The tarball ships both glibc and musl sharp builds. Drop musl so
+      # autoPatchelf does not fail looking for libc.musl on NixOS.
+      rm -rf $out/lib/bulwark/node_modules/@img/sharp-linuxmusl-x64
+      rm -rf $out/lib/bulwark/node_modules/@img/sharp-libvips-linuxmusl-x64
+      makeWrapper ${pkgsUnstable.nodejs_24}/bin/node $out/bin/bulwark \
+        --add-flags $out/lib/bulwark/server.js
+      runHook postInstall
+    '';
+  };
+
+  fuzzyProxy = pkgs.writeScript "es-fuzzy-proxy" ''
+    #!${pkgs.python3.interpreter}
+    ${builtins.readFile ./es-fuzzy-proxy.py}
+  '';
+  ngramApply = pkgs.writeScript "es-ngram-apply" ''
+    #!${pkgs.python3.interpreter}
+    ${builtins.readFile ./es-ngram-apply.py}
+  '';
+  stalwartApply = pkgs.writeShellApplication {
+    name = "mail01-stalwart-apply";
+    runtimeInputs = with pkgs; [ curl coreutils ];
+    text = ''
+      PATH=${pkgsUnstable.stalwart-cli}/bin:$PATH
+    '' + builtins.readFile ./stalwart-apply.sh;
+  };
+
+  ipv4Rule = source: port:
+    "ip saddr ${source} tcp dport ${toString port} accept";
+in
+{
+  networking.hostName = "mail01";
+  time.timeZone = "America/Phoenix";
+
+  nix.settings.trusted-users = [ "root" "@wheel" ];
+
+  my.services.docker.enable = false;
+
+  # admins (schwim) from the catalog default, plus Finn (deploy/sudo) and
+  # Ferb, matching web01. Base already carries the fleet admin SSH keys.
+  my.users.sets  = [ "admins" ];
+  my.users.extra = [ "finn" "ferb" ];
+
+  # Tailscale so the SSH-from-Tailscale firewall rule is reachable. Login
+  # state lives in /var/lib/tailscale (not in git), same as grokhq01.
+  services.tailscale.enable = true;
+  services.tailscale.package = pkgsUnstable.tailscale;
+  networking.firewall.trustedInterfaces = [ "tailscale0" ];
+  networking.firewall.allowedUDPPorts = [ config.services.tailscale.port ];
+
+  # Default-deny inbound. SSH is not opened globally.
+  services.openssh.openFirewall = false;
+  networking.firewall.enable = true;
+  networking.firewall.allowedTCPPorts =
+    lib.mkIf openPublicMailPorts [ 25 465 587 993 ];
+
+  networking.firewall.extraInputRules = ''
+    ${ipv4Rule "172.16.0.0/24" 22}
+    iifname "tailscale0" tcp dport 22 accept
+    ${ipv4Rule "172.16.4.105" 25}
+    ${ipv4Rule "172.16.0.240" 3000}
+    ${ipv4Rule "172.16.0.240" 8080}
+  '';
+  networking.firewall.extraCommands = ''
+    iptables -A nixos-fw -p tcp -s 172.16.0.0/24 --dport 22 -j nixos-fw-accept
+    iptables -A nixos-fw -i tailscale0 -p tcp --dport 22 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 172.16.4.105 --dport 25 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 3000 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 8080 -j nixos-fw-accept
+  '';
+
+  environment.systemPackages = [
+    pkgsUnstable.stalwart_1
+    pkgsUnstable.stalwart-cli
+    stalwartApply
+  ];
+
+  environment.etc."stalwart-mail/plan.ndjson".source = ./stalwart-plan.ndjson;
+
+  users.groups.stalwart-mail = { };
+  users.users.stalwart-mail = {
+    isSystemUser = true;
+    group = "stalwart-mail";
+  };
+  users.groups.bulwark = { };
+  users.users.bulwark = {
+    isSystemUser = true;
+    group = "bulwark";
+    home = "/var/lib/bulwark";
+  };
+
+  systemd.tmpfiles.rules = [
+    "d /var/lib/stalwart-mail 0750 stalwart-mail stalwart-mail -"
+    "d /var/lib/stalwart-mail/db 0750 stalwart-mail stalwart-mail -"
+    "d /var/lib/stalwart-mail/etc 0750 stalwart-mail stalwart-mail -"
+    "d ${secretsDir} 0750 root stalwart-mail -"
+    "d /var/lib/elasticsearch 0700 elasticsearch elasticsearch -"
+    "d /var/lib/bulwark 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/admin 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/admin-state 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/telemetry 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/settings 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/plugin-secrets 0700 bulwark bulwark -"
+    "d /var/lib/bulwark/version-check 0750 bulwark bulwark -"
+    "d /var/lib/bulwark/license 0750 bulwark bulwark -"
+  ];
+
+  # Data-store pointer only. Listeners, search store, and relay live in
+  # RocksDB and are applied with mail01-stalwart-apply after first boot.
+  environment.etc."stalwart-mail/config.json".text = builtins.toJSON {
+    "@type" = "RocksDb";
+    path = "/var/lib/stalwart-mail/db";
+  };
+
+  systemd.services.stalwart-mail = {
+    description = "Stalwart Mail 1.x (native, no Docker)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" "es-fuzzy-proxy.service" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = {
+      User = "stalwart-mail";
+      Group = "stalwart-mail";
+      ExecStart = "${lib.getExe pkgsUnstable.stalwart_1} --config=/etc/stalwart-mail/config.json";
+      Restart = "on-failure";
+      RestartSec = 5;
+      LimitNOFILE = 65536;
+      AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+      CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+      StateDirectory = "stalwart-mail";
+      ReadWritePaths = [ "/var/lib/stalwart-mail" ];
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+    };
+  };
+
+  services.elasticsearch = {
+    enable = true;
+    listenAddress = "127.0.0.1";
+    port = 9200;
+    single_node = true;
+    extraJavaOptions = [ "-Xms1g" "-Xmx2g" ];
+    extraConf = ''
+      xpack.security.enabled: false
+      http.host: 127.0.0.1
+      network.host: 127.0.0.1
+    '';
+  };
+
+  systemd.services.es-fuzzy-proxy = {
+    description = "Elasticsearch fuzzy-match proxy (127.0.0.1:9201)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "elasticsearch.service" ];
+    requires = [ "elasticsearch.service" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.python3.interpreter} -I ${fuzzyProxy}";
+      Restart = "on-failure";
+      RestartSec = 2;
+      DynamicUser = true;
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
+    };
+  };
+
+  systemd.services.es-ngram-apply = {
+    description = "Apply substr_ngram analyzer on Stalwart Elasticsearch indices";
+    after = [ "elasticsearch.service" ];
+    requires = [ "elasticsearch.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.python3.interpreter} -I ${ngramApply}";
+      DynamicUser = true;
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+    };
+  };
+  systemd.timers.es-ngram-apply = {
+    wantedBy = [ "timers.target" ];
+    after = [ "elasticsearch.service" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "5min";
+      Unit = "es-ngram-apply.service";
+    };
+  };
+
+  systemd.services.bulwark = {
+    description = "Bulwark Webmail (native Node, no Docker)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" "stalwart-mail.service" ];
+    wants = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = [ bulwarkSecret ];
+    environment = {
+      NODE_ENV = "production";
+      PORT = "3000";
+      HOSTNAME = "0.0.0.0";
+      JMAP_SERVER_URL = jmapPublicUrl;
+      JMAP_INTERNAL_SERVER_URL = "http://127.0.0.1:8080";
+      NO_THIRD_PARTY_TRAFFIC = "true";
+      COOKIE_SECURE = "true";
+      SESSION_SECRET_FILE = bulwarkSecret;
+      ADMIN_CONFIG_DIR = "/var/lib/bulwark/admin";
+      ADMIN_STATE_DIR = "/var/lib/bulwark/admin-state";
+      TELEMETRY_DATA_DIR = "/var/lib/bulwark/telemetry";
+      SETTINGS_DATA_DIR = "/var/lib/bulwark/settings";
+      PLUGIN_SECRETS_DIR = "/var/lib/bulwark/plugin-secrets";
+      VERSION_CHECK_DATA_DIR = "/var/lib/bulwark/version-check";
+      LICENSE_DATA_DIR = "/var/lib/bulwark/license";
+      NEXT_TELEMETRY_DISABLED = "1";
+    };
+    serviceConfig = {
+      User = "bulwark";
+      Group = "bulwark";
+      WorkingDirectory = "${bulwarkStandalone}/lib/bulwark";
+      ExecStart = "${bulwarkStandalone}/bin/bulwark";
+      Restart = "on-failure";
+      RestartSec = 2;
+      ReadWritePaths = [ "/var/lib/bulwark" ];
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+    };
+  };
+}

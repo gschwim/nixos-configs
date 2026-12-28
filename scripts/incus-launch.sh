@@ -43,7 +43,9 @@ EOF
 declare -A NET_GW NET_DNS NET_PREFIX NET_PARENT
 NET_GW[infra100]="172.16.0.254"; NET_DNS[infra100]="172.16.1.253"; NET_PREFIX[infra100]="24"
 NET_GW[cloud104]="172.16.4.254"; NET_DNS[cloud104]="172.16.1.253"; NET_PREFIX[cloud104]="24"
-NET_GW[dmz106]="172.16.6.254"; NET_DNS[dmz106]="172.16.1.253"; NET_PREFIX[dmz106]="24"
+# dmz106 DNS is the DMZ gateway: live testing showed the DMZ firewall
+# blocks LAN DNS 172.16.1.253, while 172.16.6.254 resolves cleanly.
+NET_GW[dmz106]="172.16.6.254"; NET_DNS[dmz106]="172.16.6.254"; NET_PREFIX[dmz106]="24"
 
 # users1 is a NixOS-managed bridge (modules/networking/static.nix) over the host's
 # primary NIC native VLAN, NOT an incus-managed network. Attach via a `bridged`
