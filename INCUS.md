@@ -9,6 +9,7 @@ Quick reference for launching instances on the incus host. The source of truth f
 | `incusbr0` | NAT bridge | auto | yes | yes | Default isolated network. Containers reach the internet via SNAT; no inbound. |
 | `infra100` | L2 bridge over `<iface>.100` | 172.16.0.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 100). No IP on the bridge, no dnsmasq. Instances reach the upstream gateway 172.16.0.254 directly. |
 | `cloud104` | L2 bridge over `<iface>.104` | 172.16.4.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 104), identical shape to infra100. Upstream gateway 172.16.4.254. |
+| `dmz106` | L2 bridge over `<iface>.106` | 172.16.6.0/24 | none (set via cloud-init) | no | Pure pass-through (VLAN 106, Public DMZ), identical shape to infra100. Upstream gateway 172.16.6.254. |
 | `users1` | **NixOS-managed** bridge over the host's primary NIC (`enp3s0`/`dong0`) | 172.16.1.0/24 (native VLAN) | from the LAN's DHCP, if any | no | **Not an incus-managed network.** The bridge carries the host's own mgmt IP and bridges the native/untagged VLAN (modules/networking/static.nix). Instances join via the `net-users1` profile (a `bridged` NIC, `parent = users1`). |
 
 ## Profile menu
@@ -22,6 +23,7 @@ Compose multiple profiles on launch — later profiles override same-named devic
 | Network | `net-incusbr0` | `eth0` on `incusbr0` (NAT). |
 | | `net-infra100` | `eth0` on `infra100` (VLAN 100). Attachment only — no DHCP, so set the IP via `incus-launch`/cloud-init or inside the instance. |
 | | `net-cloud104` | `eth0` on `cloud104` (VLAN 104). Same: attachment only, set the IP yourself. |
+| | `net-dmz106` | `eth0` on `dmz106` (VLAN 106). Same: attachment only, set the IP yourself. |
 | | `net-users1` | `eth0` bridged onto `users1` (host primary NIC, native VLAN 172.16.1.0/24). DHCPs from the LAN if it has DHCP; else inject a static IP. |
 
 These `net-*` profiles are **single-NIC** (each defines `eth0`, so two can't compose) and don't inject an IP on the no-DHCP nets — for multi-NIC or one-shot static-IP injection, use `incus-launch`.
@@ -233,10 +235,10 @@ sudo incus-cluster join              # SSHes the seed for a token, resets, joins
 
 `incus-cluster token <member>` mints a token by hand if you want to join a node
 manually. The full per-member `member_config` Incus requires — storage-pool
-`source` **and** `zfs.pool_name`, plus the `infra100` `bridge.external_interfaces`
-trunk — is supplied automatically at join, from the descriptor. The join also
+`source` **and** `zfs.pool_name`, plus the L2-passthrough `bridge.external_interfaces`
+trunks (`infra100`, `cloud104`, `dmz106`) — is supplied automatically at join, from the descriptor. The join also
 resets local Incus to a clean slate first (empties the ZFS pool, wipes
-`/var/lib/incus`, and deletes leftover `incusbr0`/`infra100`/`cloud104` bridge devices
+`/var/lib/incus`, and deletes leftover `incusbr0`/`infra100`/`cloud104`/`dmz106` bridge devices
 that would otherwise make the join fail with a misleading "Network not found").
 
 ### Caveats
@@ -249,10 +251,12 @@ that would otherwise make the join fail with a misleading "Network not found").
   returns or you `incus cluster remove --force` it.
 - **Join is destructive.** `incus-cluster join` wipes the joiner's local Incus
   (instances/images/profiles). `incus export` anything worth keeping first.
-- **VLAN 100 trunk is per-host.** Each host sets `my.services.incus.infra100Trunk` to
-  its local trunk subif (`enp3s0.100` on `iris`, `dong0.100` on `pleiades`) and
-  declares a matching `networking.vlans."<trunk>"`. A host that omits it gets an
-  inert `infra100` bridge (created, but with no external port); it still clusters fine.
+- **VLAN trunks are per-host.** Each host sets `my.services.incus.infra100Trunk`,
+  `my.services.incus.cloud104Trunk`, and `my.services.incus.dmz106Trunk` to its
+  local trunk subif (`enp3s0.100` / `.104` / `.106` on `iris`, `dong0.100` /
+  `.104` / `.106` on `pleiades`) and declares a matching
+  `networking.vlans."<trunk>"`. A host that omits a trunk gets an inert bridge
+  for that network (created, but with no external port); it still clusters fine.
 
 ## Troubleshooting
 

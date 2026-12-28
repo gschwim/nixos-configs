@@ -46,13 +46,17 @@
     };
 
     # Tagged VLAN trunks on enp3s0, each enslaved by an incus L2-passthrough
-    # bridge: enp3s0.100 → infra100, enp3s0.104 → cloud104.
+    # bridge: enp3s0.100 → infra100, enp3s0.104 → cloud104, enp3s0.106 → dmz106.
     networking.vlans."enp3s0.100" = {
       id = 100;
       interface = "enp3s0";
     };
     networking.vlans."enp3s0.104" = {
       id = 104;
+      interface = "enp3s0";
+    };
+    networking.vlans."enp3s0.106" = {
+      id = 106;
       interface = "enp3s0";
     };
 
@@ -63,6 +67,7 @@
     # pins incus to start after the respective <iface>-netdev (cold-boot race fix).
     my.services.incus.infra100Trunk = "enp3s0.100";
     my.services.incus.cloud104Trunk = "enp3s0.104";
+    my.services.incus.dmz106Trunk = "enp3s0.106";
 
     # IOMMU stays on for every boot entry, including `console` (harmless there,
     # and keeps the host passthrough-capable).

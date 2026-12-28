@@ -32,7 +32,7 @@
   # ── Networking: WiFi via NetworkManager ──────────────────────────────────
   # studio's uplink is a USB WiFi adapter (wlp4s0f1u1). A WiFi STA can't be
   # bridged or VLAN-trunked, so this host can't carry the fleet L2 bridges
-  # (users1/infra100/cloud104) — instances use incusbr0 (NAT) for now. GNOME
+  # (users1/infra100/cloud104/dmz106) — instances use incusbr0 (NAT) for now. GNOME
   # uses NetworkManager; the shared "Canis Major" profile
   # (modules/networking/wifi-profiles.nix) is auto-installed from wifi-secrets.age
   # — we only override it here to pin a static IP.
@@ -52,7 +52,7 @@
   # ── Incus host (NAT only for now; no L2 bridges over WiFi) ────────────────
   my.services.incus.enable         = true;
   my.services.incus.cluster.enable = false;
-  # No infra100Trunk/cloud104Trunk and no users1 bridge: impossible over WiFi.
+  # No infra100Trunk/cloud104Trunk/dmz106Trunk and no users1 bridge: impossible over WiFi.
   # The Windows VM attaches to incusbr0 (NAT) — see the VM recipe (Phase 3).
 
   # ── GPU + USB passthrough for the switchable Windows VM ───────────────────
@@ -87,10 +87,12 @@
   #   };
   #   networking.vlans."<wired-nic>.100" = { id = 100; interface = "<wired-nic>"; };
   #   networking.vlans."<wired-nic>.104" = { id = 104; interface = "<wired-nic>"; };
+  #   networking.vlans."<wired-nic>.106" = { id = 106; interface = "<wired-nic>"; };
   #   my.services.incus.infra100Trunk = "<wired-nic>.100";
   #   my.services.incus.cloud104Trunk = "<wired-nic>.104";
+  #   my.services.incus.dmz106Trunk = "<wired-nic>.106";
   #   my.networking.networkmanager.unmanaged = [
-  #     "interface-name:<wired-nic>" "interface-name:<wired-nic>.100" "interface-name:<wired-nic>.104"
+  #     "interface-name:<wired-nic>" "interface-name:<wired-nic>.100" "interface-name:<wired-nic>.104" "interface-name:<wired-nic>.106"
   #   ];
 
   system.stateVersion = "25.11";

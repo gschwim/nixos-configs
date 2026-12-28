@@ -58,13 +58,17 @@
 
   # Tagged VLAN trunks on dong0. Each subif carries no IP — it's enslaved by an
   # incus L2-passthrough bridge (modules/services/incus.nix): dong0.100 →
-  # infra100, dong0.104 → cloud104.
+  # infra100, dong0.104 → cloud104, dong0.106 → dmz106.
   networking.vlans."dong0.100" = {
     id        = 100;
     interface = "dong0";
   };
   networking.vlans."dong0.104" = {
     id        = 104;
+    interface = "dong0";
+  };
+  networking.vlans."dong0.106" = {
+    id        = 106;
     interface = "dong0";
   };
 
@@ -77,6 +81,7 @@
     "interface-name:dong0"
     "interface-name:dong0.100"
     "interface-name:dong0.104"
+    "interface-name:dong0.106"
   ];
 
   # Default-on toggles (openssh, networking baseline, home-manager) need no entry.
@@ -91,6 +96,7 @@
   # pins incus to start after the respective <iface>-netdev (cold-boot race fix).
   my.services.incus.infra100Trunk = "dong0.100";
   my.services.incus.cloud104Trunk = "dong0.104";
+  my.services.incus.dmz106Trunk = "dong0.106";
   # preventSleep is on by default via my.host.role = "server" above.
 
   system.stateVersion = "25.11";
