@@ -106,6 +106,25 @@ let
     add_header X-Frame-Options SAMEORIGIN;
     add_header X-XSS-Protection "1; mode=block";
   '';
+
+  # email2.bitrail.com → mail01. recommendedProxySettings is off, so every
+  # proxied location repeats Host / X-Real-IP / X-Forwarded-*.
+  mail01Proxy = upstream: ''
+    proxy_pass              ${upstream};
+    proxy_http_version      1.1;
+    proxy_set_header        Host              $host;
+    proxy_set_header        X-Real-IP         $remote_addr;
+    proxy_set_header        X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header        X-Forwarded-Proto $scheme;
+  '';
+  # JMAP EventSource / WebSocket and Bulwark's own long-lived connections.
+  mail01Stream = ''
+    proxy_set_header        Upgrade           $http_upgrade;
+    proxy_set_header        Connection        "upgrade";
+    proxy_buffering         off;
+    proxy_read_timeout      3600s;
+    proxy_send_timeout      3600s;
+  '';
 in
 {
   # 7e7.co contact-form backend (127.0.0.1:8790, proxied at www.7e7.co/api/contact).
@@ -511,6 +530,61 @@ in
           proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
           proxy_max_temp_file_size        0;
         '';
+      };
+
+      # Coexistence hostname for Stalwart + Bulwark on mail01 (dmz106).
+      # email.bitrail.com stays on Zimbra until cutover. Same TLS/ACME
+      # HTTP-01 conventions as the other vhosts (`tls`).
+      #
+      # Path split (same public origin, two upstreams):
+      #   Stalwart :8080 — JMAP, DAV, listed /.well-known discovery, OAuth
+      #     token/userinfo under /auth/, and the OAuth authorize pages
+      #     /login and /device (Bulwark's login and callback are
+      #     locale-prefixed: /<locale>/login, /<locale>/auth/callback).
+      #   Bulwark :3000 — default /, including /api/auth/..., /api/setup/...,
+      #     /api/jmap/..., /<locale>/..., /_next/..., PWA paths.
+      # Stalwart's /admin UI is 403. Stalwart's /api management API is never
+      # proxied; /api stays on Bulwark. The two exact sign-in helpers the
+      # OAuth pages call (POST /api/auth, GET /api/auth/client) are the
+      # exception: Bulwark has no route at those exact paths.
+      # /.well-known/acme-challenge/ stays on NixOS ACME (not sent to
+      # Stalwart). 55M body cap matches Zimbra's 50 MiB message limit.
+      "email2.bitrail.com" = tls // {
+        extraConfig = ''
+          client_max_body_size 55M;
+        '';
+        locations = {
+          "= /admin".return = "403";
+          "^~ /admin/".return = "403";
+
+          "= /jmap".extraConfig = mail01Proxy "http://172.16.6.105:8080" + mail01Stream;
+          "/jmap/".extraConfig = mail01Proxy "http://172.16.6.105:8080" + mail01Stream;
+          "= /dav".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "/dav/".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+
+          "= /.well-known/jmap".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+          "= /.well-known/caldav".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+          "= /.well-known/carddav".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+          "= /.well-known/oauth-authorization-server".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+          "= /.well-known/openid-configuration".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+          # RFC 9728; JMAP 401 challenges point at the path-inserted form.
+          "^~ /.well-known/oauth-protected-resource".extraConfig =
+            mail01Proxy "http://172.16.6.105:8080";
+
+          "/auth/".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "= /login".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "= /device".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "/device/".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "= /api/auth".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+          "= /api/auth/client".extraConfig = mail01Proxy "http://172.16.6.105:8080";
+
+          "/".extraConfig = mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
+        };
       };
 
       # Home Assistant (hass.bitrail.com) is defined in web01-hass-proxy.nix.
