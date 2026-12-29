@@ -152,6 +152,7 @@ in {
   "wifi-secrets.age".publicKeys = wifiAccess;
 
   "mail01-stalwart-apply-api-key.age".publicKeys = mail01ApplyAccess;
+  "mail01-migrate-password.age".publicKeys = mail01ApplyAccess;
 
   # Cloudflare API token (Zone:Read + Zone:DNS:Edit, bitrail.com only) that
   # mail01's NixOS ACME uses for the DNS-01 challenge of the IMAP/SMTP

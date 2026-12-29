@@ -158,6 +158,12 @@ in
     group = "root";
     mode  = "0400";
   };
+  age.secrets."mail01-migrate-password" = {
+    file  = ../../../secrets/mail01-migrate-password.age;
+    owner = "root";
+    group = "root";
+    mode  = "0400";
+  };
 
   # Cloudflare DNS-01 token for the IMAP/SMTP certificate (optional until
   # secrets/mail01-cloudflare-dns-api-token.age is committed).
