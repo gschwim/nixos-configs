@@ -125,6 +125,33 @@ let
     proxy_read_timeout      3600s;
     proxy_send_timeout      3600s;
   '';
+  # Stalwart admin and account portals: users1 LAN only. This is the same
+  # LAN that previously reached mail01:8080 directly. It excludes the
+  # gateway's hairpin address (172.16.0.254). Access uses the TCP source IP.
+  stalwartAdminProxy = ''
+    allow                   172.16.1.0/24;
+    deny                    all;
+    proxy_pass              http://172.16.6.105:8080;
+    proxy_http_version      1.1;
+    proxy_set_header        Host              $host;
+    proxy_set_header        X-Real-IP         $remote_addr;
+    proxy_set_header        X-Forwarded-For   $remote_addr;
+    proxy_set_header        X-Forwarded-Proto $scheme;
+    proxy_set_header        Upgrade           $http_upgrade;
+    proxy_set_header        Connection        $connection_upgrade;
+    proxy_buffering         off;
+    proxy_read_timeout      3600s;
+    proxy_send_timeout      3600s;
+  '';
+  # Supporting paths: LAN clients go to Stalwart; everyone else keeps the
+  # previous Bulwark route.
+  stalwartAdminSupport = ''
+    error_page 418 = @stalwart_admin;
+    if ($email2_admin_lan) {
+      return 418;
+    }
+  '' + mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
+
 in
 {
   # 7e7.co contact-form backend (127.0.0.1:8790, proxied at www.7e7.co/api/contact).
@@ -208,6 +235,17 @@ in
     clientMaxBodySize        = "1m";    # nginx default, as on fw02
     appendHttpConfig = ''
       gzip on;
+
+      # Stalwart admin portal on email2.bitrail.com.
+      geo $email2_admin_lan {
+          default        0;
+          172.16.1.0/24  1;
+      }
+      # Only Stalwart's own OAuth authorization request leaves Bulwark's /login.
+      map "$arg_response_type:$arg_client_id" $email2_stalwart_login {
+          default           0;
+          "code:lan-webui"  1;
+      }
 
       # www.7e7.co: canonical path for a legacy/unclean request, "" if it is
       # already canonical. Decided on $request_uri (the original request), so
@@ -545,10 +583,11 @@ in
       #     The standalone build uses localePrefix "never", so unauthenticated
       #     visits land on /login. Bulwark signs in against Stalwart over
       #     loopback (JMAP_INTERNAL_SERVER_URL=http://127.0.0.1:8080), so
-      #     Stalwart's /login, /api/auth, and /api/auth/client stay off this
-      #     vhost; those paths would steal Bulwark's login page and CSS.
-      # Stalwart's /admin UI is 403. Stalwart's /api management API is never
-      # proxied; /api stays on Bulwark.
+      #     so its normal /login does not use Stalwart's login page.
+      # Stalwart's /admin and /account UIs and their listed supporting paths
+      # are available only from users1 (172.16.1.0/24). Only /login requests
+      # for the lan-webui OAuth client go to Stalwart; other /login requests
+      # stay on Bulwark. Other /api paths stay on Bulwark.
       # /.well-known/acme-challenge/ stays on NixOS ACME (not sent to
       # Stalwart). 55M body cap matches Zimbra's 50 MiB message limit.
       "email2.bitrail.com" = tls // {
@@ -556,8 +595,29 @@ in
           client_max_body_size 55M;
         '';
         locations = {
-          "= /admin".return = "403";
-          "^~ /admin/".return = "403";
+          # Stalwart web UI and its supporting endpoints, LAN only.
+          "= /admin".extraConfig = stalwartAdminProxy;
+          "^~ /admin/".extraConfig = stalwartAdminProxy;
+          "= /account".extraConfig = stalwartAdminProxy;
+          "^~ /account/".extraConfig = stalwartAdminProxy;
+          "@stalwart_admin".extraConfig = stalwartAdminProxy;
+
+          "= /login".extraConfig = ''
+            error_page 418 = @stalwart_admin;
+            if ($email2_stalwart_login) {
+              return 418;
+            }
+          '' + mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
+          "~ ^/ui-[0-9a-f]+[.](js|css)$".extraConfig = stalwartAdminSupport;
+          "= /logo".extraConfig = stalwartAdminSupport;
+          "^~ /logo/".extraConfig = stalwartAdminSupport;
+          "= /api/auth".extraConfig = stalwartAdminSupport;
+          "= /api/auth/client".extraConfig = stalwartAdminSupport;
+          "^~ /api/discover/".extraConfig = stalwartAdminSupport;
+          "= /api/account".extraConfig = stalwartAdminSupport;
+          "= /api/schema".extraConfig = stalwartAdminSupport;
+          "^~ /api/token/".extraConfig = stalwartAdminSupport;
+          "^~ /api/live/".extraConfig = stalwartAdminSupport;
 
           "= /jmap".extraConfig = mail01Proxy "http://172.16.6.105:8080" + mail01Stream;
           "/jmap/".extraConfig = mail01Proxy "http://172.16.6.105:8080" + mail01Stream;
