@@ -15,10 +15,12 @@
 #   nixos-rebuild switch --flake .#mail01 \
 #     --target-host finn@172.16.6.105 --sudo
 #
-# HTTPS termination sits on web01, which reverse-proxies Bulwark (:3000)
-# and Stalwart HTTP/JMAP/CalDAV/CardDAV (:8080). During the zimbra01
-# migration, outbound mail and unknown local-domain recipients relay
-# through 172.16.4.105:25.
+# HTTPS termination sits on web01 at email2.bitrail.com, which
+# reverse-proxies Bulwark (:3000) and Stalwart HTTP/JMAP/CalDAV/CardDAV
+# (:8080). During the zimbra01 migration, outbound mail and unknown
+# local-domain recipients relay through 172.16.4.105:25. Cutover to
+# email.bitrail.com is a one-line jmapPublicUrl change plus the web01
+# vhost name.
 #
 # Packages:
 #   nixos-25.11 (flake nixpkgs b77b3de): stalwart-mail 0.14.1, elasticsearch
@@ -40,9 +42,10 @@ let
 
   # Public JMAP URL browsers use. web01 terminates HTTPS and proxies to
   # mail01:8080. Browsers talk to Stalwart directly (Bulwark does not
-  # reverse-proxy mailbox traffic). Change this if the public hostname
-  # is not email.bitrail.com.
-  jmapPublicUrl = "https://email.bitrail.com";
+  # reverse-proxy mailbox traffic). Coexistence hostname is
+  # email2.bitrail.com; at cutover change this one line to
+  # https://email.bitrail.com.
+  jmapPublicUrl = "https://email2.bitrail.com";
 
   bulwarkStandalone = pkgsUnstable.stdenv.mkDerivation {
     pname = "bulwark-webmail";
