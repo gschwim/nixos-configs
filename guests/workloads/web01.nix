@@ -538,15 +538,17 @@ in
       #
       # Path split (same public origin, two upstreams):
       #   Stalwart :8080 — JMAP, DAV, listed /.well-known discovery, OAuth
-      #     token/userinfo under /auth/, and the OAuth authorize pages
-      #     /login and /device (Bulwark's login and callback are
-      #     locale-prefixed: /<locale>/login, /<locale>/auth/callback).
-      #   Bulwark :3000 — default /, including /api/auth/..., /api/setup/...,
-      #     /api/jmap/..., /<locale>/..., /_next/..., PWA paths.
+      #     token/userinfo under /auth/, and the OAuth device pages
+      #     /device and /device/.
+      #   Bulwark :3000 — default /, including /login, /api/auth/...,
+      #     /api/setup/..., /api/jmap/..., /_next/..., PWA paths.
+      #     The standalone build uses localePrefix "never", so unauthenticated
+      #     visits land on /login. Bulwark signs in against Stalwart over
+      #     loopback (JMAP_INTERNAL_SERVER_URL=http://127.0.0.1:8080), so
+      #     Stalwart's /login, /api/auth, and /api/auth/client stay off this
+      #     vhost; those paths would steal Bulwark's login page and CSS.
       # Stalwart's /admin UI is 403. Stalwart's /api management API is never
-      # proxied; /api stays on Bulwark. The two exact sign-in helpers the
-      # OAuth pages call (POST /api/auth, GET /api/auth/client) are the
-      # exception: Bulwark has no route at those exact paths.
+      # proxied; /api stays on Bulwark.
       # /.well-known/acme-challenge/ stays on NixOS ACME (not sent to
       # Stalwart). 55M body cap matches Zimbra's 50 MiB message limit.
       "email2.bitrail.com" = tls // {
@@ -577,11 +579,8 @@ in
             mail01Proxy "http://172.16.6.105:8080";
 
           "/auth/".extraConfig = mail01Proxy "http://172.16.6.105:8080";
-          "= /login".extraConfig = mail01Proxy "http://172.16.6.105:8080";
           "= /device".extraConfig = mail01Proxy "http://172.16.6.105:8080";
           "/device/".extraConfig = mail01Proxy "http://172.16.6.105:8080";
-          "= /api/auth".extraConfig = mail01Proxy "http://172.16.6.105:8080";
-          "= /api/auth/client".extraConfig = mail01Proxy "http://172.16.6.105:8080";
 
           "/".extraConfig = mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
         };
