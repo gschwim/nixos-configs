@@ -122,6 +122,11 @@ let
   # secret. Editor workstations and any host that should run `agenix -e`.
   example-host = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMWlfo53RiBjMA5oOH/617geQzieNm+IAb221SioIHcC";
   studio = "age1wvuj9gzaj8lq9em9xx59ps958xjvscvg0alk5yepgyy2p3sdgvvs49eeuy";
+
+  # mail01 (Incus guest on pleiades) has no bootstrap age key. Its agenix
+  # identity is its own SSH host key, /etc/ssh/ssh_host_ed25519_key (root
+  # 0600), which agenix accepts as an ssh-ed25519 recipient directly.
+  mail01 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBgDyLXHz6KE70BHvISI+6OCjOR8cXAHEuPQZCMoo1+s";
   allAccess  = realKeys [ blushda pleiades ];
 
   # Per-secret access lists. Each is the COMPLETE recipient set for that
@@ -139,8 +144,14 @@ let
   pleiadesOnly = realKeys [ pleiades ];
   irisOnly     = realKeys [ iris ];
   studioOnly   = realKeys [ studio ];
+
+  # Stalwart API key for mail01-stalwart-apply: allAccess (blushda, pleiades)
+  # plus mail01, the only guest that consumes it.
+  mail01ApplyAccess = allAccess ++ realKeys [ mail01 ];
 in {
   "wifi-secrets.age".publicKeys = wifiAccess;
+
+  "mail01-stalwart-apply-api-key.age".publicKeys = mail01ApplyAccess;
 
   # Per-host user keypair (CA-signed for outbound SSH from that host).
   # See modules/host.nix `my.host.management` and scripts/provision-user-key.sh.
