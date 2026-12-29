@@ -67,13 +67,29 @@ install -d -m 0750 -o bulwark -g bulwark /var/lib/bulwark
 openssl rand -base64 32 > /var/lib/bulwark/session-secret
 chown bulwark:bulwark /var/lib/bulwark/session-secret
 chmod 600 /var/lib/bulwark/session-secret
-
-# Stalwart admin, after the setup wizard or recovery bootstrap:
-#   user:password
-install -d -m 0750 -o root -g stalwart-mail /var/lib/stalwart-mail/secrets
-# write /var/lib/stalwart-mail/secrets/admin then:
-chmod 600 /var/lib/stalwart-mail/secrets/admin
 ```
+
+`mail01-stalwart-apply` does not use the Stalwart admin password. It
+authenticates with a scoped API key (Bearer token) belonging to the service
+account `mail01-apply@bitrail.com`, which has the custom role
+`Mail01 Apply` (read/create/update on the objects in the plan, plus
+`ReloadSettings`; no account, password, or delete permissions). The key is
+agenix-encrypted in
+[secrets/mail01-stalwart-apply-api-key.age](../../../secrets/mail01-stalwart-apply-api-key.age)
+to blushda, pleiades (allAccess), and mail01's SSH host public key. mail01
+imports the agenix module and decrypts with
+`/etc/ssh/ssh_host_ed25519_key`, placing the key at
+`/run/agenix/mail01-stalwart-apply-api-key` (root 0400, tmpfs).
+
+The old plaintext `/var/lib/stalwart-mail/secrets/admin` is no longer
+created or read. After this change is deployed and
+`sudo mail01-stalwart-apply` succeeds, shred it:
+`shred -u /var/lib/stalwart-mail/secrets/admin`.
+
+To rotate the API key: create a new key on `mail01-apply@bitrail.com`,
+re-encrypt with `agenix -e mail01-stalwart-apply-api-key.age` from
+`secrets/` (identity `~/.config/sops/age/keys.txt`), rebuild mail01, then
+delete the old key in Stalwart.
 
 `bulwark.service` stays down until the session-secret file exists.
 
@@ -86,8 +102,7 @@ chmod 600 /var/lib/stalwart-mail/secrets/admin
    or complete recovery-mode bootstrap.
    `config.json` already points RocksDB at `/var/lib/stalwart-mail/db`.
    web01 proxies `/admin/` and `/account/` only for users1.
-4. Write the admin credential file, then:
-   `sudo mail01-stalwart-apply`
+4. Run `sudo mail01-stalwart-apply` (uses the agenix-decrypted API key).
    That plan sets the listeners, points SearchStore at
    `http://127.0.0.1:9201`, upserts the local Domains `bitrail.com`,
    `7e7.co`, and `scottsdaleflyingclub.org` (`allowRelaying=true` for

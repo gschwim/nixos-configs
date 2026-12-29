@@ -30,14 +30,13 @@
 #     nodejs_24 24.22.3. Stalwart 1.x stores config in RocksDB; the 25.11
 #     module cannot drive it, so this overlay runs a native systemd unit.
 #   Elasticsearch stays on 25.11's 7.17.27 (unstable still ships 7.17 only).
-{ config, lib, pkgs, inputs, ... }:
+{ lib, pkgs, inputs, ... }:
 let
   pkgsUnstable = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
 
   # Flip to true at MX cutover to open 25/465/587/993 on every interface.
   openPublicMailPorts = false;
 
-  secretsDir = "/var/lib/stalwart-mail/secrets";
   bulwarkSecret = "/var/lib/bulwark/session-secret";
 
   # Public JMAP URL browsers use. web01 terminates HTTPS and proxies to
@@ -104,6 +103,18 @@ let
     "ip saddr ${source} tcp dport ${toString port} accept";
 in
 {
+  # agenix for this guest only. Guests have no bootstrap age key, so mail01
+  # decrypts with its own SSH host key (root 0600), which is a recipient of
+  # secrets/mail01-stalwart-apply-api-key.age (see secrets/secrets.nix).
+  imports = [ inputs.agenix.nixosModules.default ];
+  age.identityPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
+  age.secrets."mail01-stalwart-apply-api-key" = {
+    file  = ../../../secrets/mail01-stalwart-apply-api-key.age;
+    owner = "root";
+    group = "root";
+    mode  = "0400";
+  };
+
   networking.hostName = "mail01";
   time.timeZone = "America/Phoenix";
 
@@ -159,7 +170,6 @@ in
     "d /var/lib/stalwart-mail 0750 stalwart-mail stalwart-mail -"
     "d /var/lib/stalwart-mail/db 0750 stalwart-mail stalwart-mail -"
     "d /var/lib/stalwart-mail/etc 0750 stalwart-mail stalwart-mail -"
-    "d ${secretsDir} 0750 root stalwart-mail -"
     "d /var/lib/elasticsearch 0700 elasticsearch elasticsearch -"
     "d /var/lib/bulwark 0750 bulwark bulwark -"
     "d /var/lib/bulwark/admin 0750 bulwark bulwark -"
