@@ -1,6 +1,7 @@
 # Apply the mail01 Stalwart plan (listeners, Elasticsearch via the fuzzy
 # proxy, local Domain upserts, split-domain relay through zimbra01, roles,
-# sharing, and the LAN web UI OAuth client).
+# sharing, and recipient validation).
+# The LAN web UI OAuth client is applied separately by mail01-stalwart-bootstrap.
 # Idempotent. Authenticates with a scoped Stalwart API key (service account
 # mail01-apply@bitrail.com, role "Mail01 Apply") that agenix decrypts at
 # activation to /run/agenix/mail01-stalwart-apply-api-key (root 0400, tmpfs).
