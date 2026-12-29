@@ -171,6 +171,8 @@ in
     "d /var/lib/bulwark/plugin-secrets 0700 bulwark bulwark -"
     "d /var/lib/bulwark/version-check 0750 bulwark bulwark -"
     "d /var/lib/bulwark/license 0750 bulwark bulwark -"
+    # Org policy: hide Bulwark's PWA install prompt.
+    "f /var/lib/bulwark/admin/policy.json 0640 bulwark bulwark - \"{\"organisation\":{\"devices\":{\"noInstallPrompt\":true}}}\""
   ];
 
   # Data-store pointer only. Listeners, search store, and relay live in
@@ -195,6 +197,10 @@ in
       AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
       CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       StateDirectory = "stalwart-mail";
+      # Stalwart logs to /var/log/stalwart (Tracer path); ProtectSystem=strict
+      # otherwise leaves that directory unwritable and the logs are lost.
+      LogsDirectory = "stalwart";
+      LogsDirectoryMode = "0750";
       ReadWritePaths = [ "/var/lib/stalwart-mail" ];
       ProtectSystem = "strict";
       ProtectHome = true;

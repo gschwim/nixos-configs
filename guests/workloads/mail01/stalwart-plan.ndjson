@@ -4,3 +4,7 @@
 {"@type":"upsert","object":"MtaRoute","matchOn":["name"],"value":{"zimbra":{"@type":"Relay","name":"zimbra","host":"172.16.4.105","port":25,"protocol":"smtp","implicitTls":false,"allowInvalidCerts":true}}}
 {"@type":"update","object":"MtaOutboundStrategy","value":{"route":{"match":{"0":{"if":"is_local_address(rcpt)","then":"'local'"},"1":{"if":"is_local_domain(rcpt_domain)","then":"'zimbra'"}},"else":"'zimbra'"}}}
 {"@type":"update","object":"Http","value":{"clientIpSource":"xForwardedFor"}}
+{"@type":"update","object":"MtaStageData","value":{"enableSpamFilter":{"match":{"0":{"if":"remote_ip == '172.16.4.105'","then":"false"}},"else":"is_empty(authenticated_as)"}}}
+{"@type":"upsert","object":"SpamTag","matchOn":["tag"],"value":{"LOCAL_TRUSTED_RELAY":{"@type":"Score","tag":"LOCAL_TRUSTED_RELAY","score":-20.0}}}
+{"@type":"upsert","object":"SpamRule","matchOn":["name"],"value":{"LOCAL_TRUSTED_RELAY_ZIMBRA01":{"@type":"Any","name":"LOCAL_TRUSTED_RELAY_ZIMBRA01","description":"zimbra01 split-domain relay 172.16.4.105 is trusted during coexistence","enable":true,"priority":0,"condition":{"match":{},"else":"if_then(remote_ip == '172.16.4.105', 'LOCAL_TRUSTED_RELAY', false)"}}}}
+{"@type":"upsert","object":"Application","matchOn":["description"],"value":{"Stalwart Web Interface":{"description":"Stalwart Web Interface","resourceUrl":"https://github.com/stalwartlabs/webui/releases/download/v2.1.3/webui.zip"}}}
