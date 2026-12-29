@@ -99,6 +99,19 @@ let
     '' + builtins.readFile ./stalwart-apply.sh;
   };
 
+  everydayPlan = pkgs.writeText "stalwart-plan.ndjson" (import ./stalwart-plan.nix { inherit lib; });
+  bootstrapPlan = pkgs.writeText "stalwart-bootstrap.ndjson" (builtins.readFile ./stalwart-bootstrap.ndjson);
+
+  # Bind the plans to this build so the new command can prepare the role
+  # before NixOS switches to this generation.
+  stalwartBootstrap = pkgs.writeScriptBin "mail01-stalwart-bootstrap" (''
+    #!${pkgs.python3.interpreter} -I
+    import os
+    os.environ["PATH"] = "${lib.makeBinPath [ pkgsUnstable.stalwart-cli pkgs.systemd pkgs.coreutils ]}"
+    BOOTSTRAP_PLAN = "${bootstrapPlan}"
+    EVERYDAY_PLAN = "${everydayPlan}"
+  '' + builtins.readFile ./stalwart-bootstrap.py);
+
   ipv4Rule = source: port:
     "ip saddr ${source} tcp dport ${toString port} accept";
 in
@@ -150,9 +163,11 @@ in
     pkgsUnstable.stalwart_1
     pkgsUnstable.stalwart-cli
     stalwartApply
+    stalwartBootstrap
   ];
 
-  environment.etc."stalwart-mail/plan.ndjson".source = ./stalwart-plan.ndjson;
+  environment.etc."stalwart-mail/plan.ndjson".source = everydayPlan;
+  environment.etc."stalwart-mail/bootstrap.ndjson".source = bootstrapPlan;
 
   users.groups.stalwart-mail = { };
   users.users.stalwart-mail = {
