@@ -21,14 +21,151 @@ let
   zimbraList = "[" + lib.concatMapStringsSep ", " (a: "'${a}'") addresses + "]";
   allow = condition: { "if" = condition; "then" = "false"; };
 
-  rules =
+  # Local addresses still listed in zimbra-recipients.json are pre-seeded on
+  # mail01 for migration backfill but have not cut over yet:
+  # - Authenticated/local senders may send to them, and MtaOutboundStrategy
+  #   relays those messages to zimbra01 so users keep receiving mail on Zimbra.
+  # - Untrusted inbound (including zimbra01) is still rejected until the user
+  #   is removed from zimbra-recipients.json at cutover.
+  rcptRules =
     [ (allow "!is_local_domain(rcpt_domain)") ]
-    ++ map (f: allow "${f.when} && is_local_address(${f.address})") forms
     ++ lib.optionals (addresses != [ ]) (map
       (f: allow "${trusted} && ${f.when} && is_intersect(${f.address}, ${zimbraList})")
-      forms);
+      forms)
+    ++ map (f:
+      allow (if addresses != [ ]
+        then "${f.when} && is_local_address(${f.address}) && !is_intersect(${f.address}, ${zimbraList})"
+        else "${f.when} && is_local_address(${f.address})")
+    ) forms;
 
-  recipientPlan = [
+  routeRules =
+    lib.optionals (addresses != [ ]) (map
+      (f: { "if" = "${f.when} && is_intersect(${f.address}, ${zimbraList})"; "then" = "'zimbra'"; })
+      forms)
+    ++ [
+      { "if" = "is_local_address(rcpt)"; "then" = "'local'"; }
+      { "if" = "is_local_domain(rcpt_domain)"; "then" = "'zimbra'"; }
+    ];
+
+  mkUser = { name, domain, description, aliases ? [ ], sfc ? false, groups ? [ ] }:
+    {
+      "@type" = "User";
+      inherit name description;
+      domainId = "#${domain}";
+      roles = if sfc
+        then { "@type" = "Custom"; roleIds = { "#sfc-user" = true; }; }
+        else { "@type" = "User"; };
+      permissions = { "@type" = "Inherit"; };
+      encryptionAtRest = { "@type" = "Disabled"; };
+      timeZone = "America/Phoenix";
+    }
+    // lib.optionalAttrs (aliases != [ ]) {
+      aliases = lib.listToAttrs (lib.imap0 (i: a: lib.nameValuePair (toString i) {
+        name = a.name;
+        domainId = "#${a.domain}";
+      }) aliases);
+    }
+    // lib.optionalAttrs (groups != [ ]) {
+      memberGroupIds = lib.listToAttrs (map (g: lib.nameValuePair "#${g}" true) groups);
+    };
+
+  # Pre-seeded remaining Zimbra principals. Passwords are intentionally omitted
+  # (unset until cutover) so no one signs in early, no passwords sit in git or
+  # on disk, and re-running mail01-stalwart-apply never overwrites a user's
+  # password after they set one.
+  principalPlan = [
+    {
+      "@type" = "upsert";
+      object = "Account";
+      matchOn = [ "name" "domainId" ];
+      value = {
+        "sfc-info" = {
+          "@type" = "Group";
+          name = "info";
+          domainId = "#scottsdaleflyingclub.org";
+          description = "Scottsdale Flying Club Info";
+          aliases = {
+            "0" = { name = "accountspayable"; domainId = "#scottsdaleflyingclub.org"; };
+            "1" = { name = "president"; domainId = "#scottsdaleflyingclub.org"; };
+            "2" = { name = "payments"; domainId = "#scottsdaleflyingclub.org"; };
+            "3" = { name = "ap"; domainId = "#scottsdaleflyingclub.org"; };
+          };
+          roles = { "@type" = "Default"; };
+          permissions = { "@type" = "Inherit"; };
+          timeZone = "America/Phoenix";
+        };
+      };
+    }
+    {
+      "@type" = "upsert";
+      object = "Account";
+      matchOn = [ "name" "domainId" ];
+      value = {
+        "eschwim" = mkUser {
+          name = "eschwim";
+          domain = "bitrail.com";
+          description = "Elise Schwimer";
+          aliases = [
+            { name = "eely"; domain = "bitrail.com"; }
+            { name = "eely"; domain = "7e7.co"; }
+          ];
+        };
+        "kschwimer" = mkUser {
+          name = "kschwimer";
+          domain = "bitrail.com";
+          description = "Kevin Schwimer";
+        };
+        "will" = mkUser {
+          name = "will";
+          domain = "bitrail.com";
+          description = "Will Dowdell";
+        };
+        "ally" = mkUser {
+          name = "ally";
+          domain = "bitrail.com";
+          description = "Ally Dowdell";
+        };
+        "ryan" = mkUser {
+          name = "ryan";
+          domain = "bitrail.com";
+          description = "Ryan Schwimer";
+        };
+        "ellen" = mkUser {
+          name = "ellen";
+          domain = "bitrail.com";
+          description = "Ellen Burns";
+        };
+        "charlie" = mkUser {
+          name = "charlie";
+          domain = "bitrail.com";
+          description = "Charlie";
+        };
+        "ted-sfc" = mkUser {
+          name = "ted";
+          domain = "scottsdaleflyingclub.org";
+          description = "Ted Dryden";
+          sfc = true;
+          groups = [ "sfc-info" ];
+        };
+        "jcorreia-sfc" = mkUser {
+          name = "jcorreia";
+          domain = "scottsdaleflyingclub.org";
+          description = "John Correia";
+          sfc = true;
+        };
+      };
+    }
+  ];
+
+  routingAndRecipientPlan = [
+    {
+      "@type" = "update";
+      object = "MtaOutboundStrategy";
+      value.route = {
+        match = lib.listToAttrs (lib.imap0 (i: r: lib.nameValuePair (toString i) r) routeRules);
+        "else" = "'zimbra'";
+      };
+    }
     {
       "@type" = "upsert";
       object = "SieveSystemScript";
@@ -47,7 +184,7 @@ let
       "@type" = "update";
       object = "MtaStageRcpt";
       value.script = {
-        match = lib.listToAttrs (lib.imap0 (i: r: lib.nameValuePair (toString i) r) rules);
+        match = lib.listToAttrs (lib.imap0 (i: r: lib.nameValuePair (toString i) r) rcptRules);
         "else" = "'${scriptName}'";
       };
     }
@@ -55,4 +192,4 @@ let
 in
 assert lib.assertMsg (lib.all (a: builtins.match "[a-z0-9._]+@[a-z0-9.-]+" a != null) addresses)
   "zimbra-recipients.json must contain lowercase email addresses";
-basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") recipientPlan
+basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ routingAndRecipientPlan)

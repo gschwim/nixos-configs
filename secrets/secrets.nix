@@ -152,6 +152,7 @@ in {
   "wifi-secrets.age".publicKeys = wifiAccess;
 
   "mail01-stalwart-apply-api-key.age".publicKeys = mail01ApplyAccess;
+  "mail01-migrate-password.age".publicKeys = mail01ApplyAccess;
 
   # Per-host user keypair (CA-signed for outbound SSH from that host).
   # See modules/host.nix `my.host.management` and scripts/provision-user-key.sh.

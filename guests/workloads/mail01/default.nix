@@ -140,6 +140,12 @@ in
     group = "root";
     mode  = "0400";
   };
+  age.secrets."mail01-migrate-password" = {
+    file  = ../../../secrets/mail01-migrate-password.age;
+    owner = "root";
+    group = "root";
+    mode  = "0400";
+  };
 
   networking.hostName = "mail01";
   time.timeZone = "America/Phoenix";

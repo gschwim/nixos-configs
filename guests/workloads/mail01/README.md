@@ -254,3 +254,27 @@ and system-Sieve permissions to the **Mail01 Apply** role, as described in
 
 Once no mailboxes remain on Zimbra, set zimbra-recipients.json to {} and set
 allowRelaying=false on the three domains.
+
+## Pre-seeded principals and migration service account
+
+Remaining Zimbra mailboxes (`eschwim`, `kschwimer`, `will`, `ally`, `ryan`,
+`ellen`, `charlie` on `bitrail.com`; `ted`, `jcorreia`, and group `info` on
+`scottsdaleflyingclub.org`) are declared in `stalwart-plan.nix` and applied by
+`mail01-stalwart-apply`.
+
+- **Passwords**: omitted from the plan (unset until each user's cutover) so
+  nobody can sign in early, no passwords sit in git or on disk, and re-running
+  `mail01-stalwart-apply` never overwrites a user's password once set.
+- **Coexistence routing**: `MtaOutboundStrategy` routes addresses still listed
+  in `zimbra-recipients.json` to `zimbra` before checking `is_local_address`,
+  so mail from already-migrated users to pre-seeded users continues to deliver
+  to Zimbra until each user is removed from `zimbra-recipients.json` at cutover.
+- **Migration service account**: `mail01-migrate@bitrail.com` (role
+  `Mail01 Migrate`) has its password in `secrets/mail01-migrate-password.age`
+  (`/run/agenix/mail01-migrate-password`, root `0400`) and is provisioned by
+  `mail01-stalwart-bootstrap --update-apply-role`. It holds only `authenticate`,
+  `impersonate`, `unlimitedRequests`, `unlimitedUploads`, `sysAccountGet`,
+  `sysAccountQuery`, `sysCalendarSchedulingGet`, `sysCalendarSchedulingUpdate`,
+  `actionReloadSettings`, and `sysActionCreate` — enough for master-user
+  IMAP/CalDAV/CardDAV backfill and top-ups without superuser rights or Stalwart
+  restarts.
