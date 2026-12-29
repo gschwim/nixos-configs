@@ -43,7 +43,6 @@
       MemoryHigh=5500M
       MemoryMax=6G
     '')
-  ];
 
   # 3b. finn (uid 1000) runs admin and migration jobs over SSH, and derper runs
   #     as finn but as a system service, so it is not in this slice.
@@ -51,10 +50,13 @@
   #     page cache). 4500M leaves about 3 GB for system.slice, which holds
   #     grokbot-app (~1 GB), syncthing (~450 MB) and the maildemo containers
   #     (~1.5 GB). MemoryHigh starts reclaim before the hard limit.
-  systemd.slices."user-1000" = {
-    sliceConfig = {
-      MemoryHigh = "4G";
-      MemoryMax = "4500M";
-    };
-  };
+  #     Drop-ins override a unit file, so the user-.slice.d default above would replace the
+  #     values of a plain user-1000.slice unit file. Use a drop-in for finn whose name sorts
+  #     after 50-oom-protect.conf, so it wins for uid 1000 only.
+    (pkgs.writeTextDir "etc/systemd/system/user-1000.slice.d/60-oom-protect-finn.conf" ''
+      [Slice]
+      MemoryHigh=4G
+      MemoryMax=4500M
+    '')
+  ];
 }
