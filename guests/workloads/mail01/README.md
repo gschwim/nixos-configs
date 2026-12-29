@@ -81,18 +81,20 @@ chmod 600 /var/lib/stalwart-mail/secrets/admin
 
 1. Rebuild mail01.
 2. Seed the Bulwark session secret and restart `bulwark`.
-3. Open Stalwart's setup wizard on `:8080` (firewall: web01 only) or
-   complete recovery-mode bootstrap. `config.json` already points RocksDB
-   at `/var/lib/stalwart-mail/db`.
+3. Open Stalwart's setup wizard on `:8080` (firewall: web01 and users1
+   `172.16.1.0/24`) or complete recovery-mode bootstrap.
+   `config.json` already points RocksDB at `/var/lib/stalwart-mail/db`.
+   Public `/admin/` stays 403 on web01.
 4. Write the admin credential file, then:
    `sudo mail01-stalwart-apply`
    That plan sets the listeners, points SearchStore at
-   `http://127.0.0.1:9201`, reads the client IP from `X-Forwarded-For`
+   `http://127.0.0.1:9201`, upserts the local Domains `bitrail.com`,
+   `7e7.co`, and `scottsdaleflyingclub.org` (`allowRelaying=true` for
+   split delivery with zimbra01, plus custom `-`/`+` sub-addressing),
+   reads the client IP from `X-Forwarded-For`
    (`Http.clientIpSource = "xForwardedFor"`), and relays outbound mail
    plus unknown local-domain recipients through `172.16.4.105:25`.
-5. On each local Domain, set `allowRelaying=true` so split delivery works.
-6. After mail is indexed, the ngram timer patches the ES indices.
-7. `tailscale up` once; login state stays in `/var/lib/tailscale`.
+5. After mail is indexed, the ngram timer patches the ES indices.
 
 Listener changes need `systemctl restart stalwart-mail`.
 
@@ -103,7 +105,8 @@ rebuild. Until then, TCP 25 is accepted only from zimbra01.
 
 Default-deny inbound.
 
-- TCP 22 from `172.16.0.0/24` and Tailscale
+- TCP 22 from `172.16.0.0/24`
 - TCP 25 from zimbra01 `172.16.4.105`
 - TCP 3000 and 8080 from web01 `172.16.0.240`
+- TCP 8080 from users1 `172.16.1.0/24` (Stalwart `/admin/`)
 - Public 25/465/587/993 only when `openPublicMailPorts` is true
