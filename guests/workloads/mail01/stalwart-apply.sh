@@ -1,6 +1,6 @@
 # Apply the mail01 Stalwart plan (listeners, Elasticsearch via the fuzzy
-# proxy, split-domain relay through zimbra01). Idempotent. Credentials stay
-# in a mode-600 file outside the Nix store.
+# proxy, local Domain upserts, split-domain relay through zimbra01).
+# Idempotent. Credentials stay in a mode-600 file outside the Nix store.
 set -euo pipefail
 
 CRED_FILE="${STALWART_ADMIN_FILE:-/var/lib/stalwart-mail/secrets/admin}"
@@ -30,4 +30,4 @@ stalwart-cli --url "$URL" --user "$user" --password "$pass" apply --file "$PLAN_
 stalwart-cli --url "$URL" --user "$user" --password "$pass" create Action/ReloadSettings || true
 
 echo "stalwart-apply: plan applied. Restart stalwart-mail if listeners changed."
-echo "stalwart-apply: set allowRelaying=true on each local Domain for split delivery."
+echo "stalwart-apply: local Domains upserted with allowRelaying and custom sub-addressing."

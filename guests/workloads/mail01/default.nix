@@ -116,13 +116,6 @@ in
   my.users.sets  = [ "admins" ];
   my.users.extra = [ "finn" "ferb" ];
 
-  # Tailscale so the SSH-from-Tailscale firewall rule is reachable. Login
-  # state lives in /var/lib/tailscale (not in git), same as grokhq01.
-  services.tailscale.enable = true;
-  services.tailscale.package = pkgsUnstable.tailscale;
-  networking.firewall.trustedInterfaces = [ "tailscale0" ];
-  networking.firewall.allowedUDPPorts = [ config.services.tailscale.port ];
-
   # Default-deny inbound. SSH is not opened globally.
   services.openssh.openFirewall = false;
   networking.firewall.enable = true;
@@ -131,21 +124,17 @@ in
 
   networking.firewall.extraInputRules = ''
     ${ipv4Rule "172.16.0.0/24" 22}
-    iifname "tailscale0" tcp dport 22 accept
     ${ipv4Rule "172.16.4.105" 25}
     ${ipv4Rule "172.16.0.240" 3000}
     ${ipv4Rule "172.16.0.240" 8080}
     ${ipv4Rule "172.16.1.0/24" 8080}
-    iifname "tailscale0" tcp dport 8080 accept
   '';
   networking.firewall.extraCommands = ''
     iptables -A nixos-fw -p tcp -s 172.16.0.0/24 --dport 22 -j nixos-fw-accept
-    iptables -A nixos-fw -i tailscale0 -p tcp --dport 22 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.4.105 --dport 25 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 3000 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 8080 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.1.0/24 --dport 8080 -j nixos-fw-accept
-    iptables -A nixos-fw -i tailscale0 -p tcp --dport 8080 -j nixos-fw-accept
   '';
 
   environment.systemPackages = [
