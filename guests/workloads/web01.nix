@@ -616,6 +616,9 @@ in
           "^~ /api/discover/".extraConfig = stalwartAdminSupport;
           "= /api/account".extraConfig = stalwartAdminSupport;
           "= /api/schema".extraConfig = stalwartAdminSupport;
+          # Stalwart answers /api/schema with a redirect to the hashed
+          # /api/schema/<hash>, which the admin console then fetches.
+          "^~ /api/schema/".extraConfig = stalwartAdminSupport;
           "^~ /api/token/".extraConfig = stalwartAdminSupport;
           "^~ /api/live/".extraConfig = stalwartAdminSupport;
 
