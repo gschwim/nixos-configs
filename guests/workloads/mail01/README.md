@@ -81,9 +81,10 @@ chmod 600 /var/lib/stalwart-mail/secrets/admin
 
 1. Rebuild mail01.
 2. Seed the Bulwark session secret and restart `bulwark`.
-3. Open Stalwart's setup wizard on `:8080` (firewall: web01 only) or
-   complete recovery-mode bootstrap. `config.json` already points RocksDB
-   at `/var/lib/stalwart-mail/db`.
+3. Open Stalwart's setup wizard on `:8080` (firewall: web01, users1
+   `172.16.1.0/24`, and Tailscale) or complete recovery-mode bootstrap.
+   `config.json` already points RocksDB at `/var/lib/stalwart-mail/db`.
+   Public `/admin/` stays 403 on web01.
 4. Write the admin credential file, then:
    `sudo mail01-stalwart-apply`
    That plan sets the listeners, points SearchStore at
@@ -106,4 +107,5 @@ Default-deny inbound.
 - TCP 22 from `172.16.0.0/24` and Tailscale
 - TCP 25 from zimbra01 `172.16.4.105`
 - TCP 3000 and 8080 from web01 `172.16.0.240`
+- TCP 8080 from users1 `172.16.1.0/24` and Tailscale (Stalwart `/admin/`)
 - Public 25/465/587/993 only when `openPublicMailPorts` is true
