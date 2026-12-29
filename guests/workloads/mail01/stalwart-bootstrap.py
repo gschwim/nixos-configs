@@ -15,6 +15,65 @@ import urllib.error
 import urllib.request
 
 URL = "http://127.0.0.1:8080"
+
+MIGRATE_PW_FILE = "/run/agenix/mail01-migrate-password"
+
+MIGRATE_ROLE = {
+    "description": "Mail01 Migrate",
+    "disabledPermissions": {},
+    "enabledPermissions": {
+        "authenticate": True,
+        "impersonate": True,
+        "unlimitedRequests": True,
+        "unlimitedUploads": True,
+        "sysAccountGet": True,
+        "sysAccountQuery": True,
+        "sysCalendarSchedulingGet": True,
+        "sysCalendarSchedulingUpdate": True,
+        "actionReloadSettings": True,
+        "sysActionCreate": True,
+    },
+    "roleIds": {},
+}
+
+
+def migrate_plan_lines(migrate_pw):
+    ops = [
+        {
+            "@type": "upsert",
+            "object": "Domain",
+            "matchOn": ["name"],
+            "value": {"bitrail.com": {"name": "bitrail.com"}},
+        },
+        {
+            "@type": "upsert",
+            "object": "Role",
+            "matchOn": ["description"],
+            "value": {"mail01-migrate": MIGRATE_ROLE},
+        },
+        {
+            "@type": "upsert",
+            "object": "Account",
+            "matchOn": ["name", "domainId"],
+            "value": {
+                "mail01-migrate": {
+                    "@type": "User",
+                    "name": "mail01-migrate",
+                    "domainId": "#bitrail.com",
+                    "description": "Mail01 Migration Service Account",
+                    "credentials": {
+                        "0": {"@type": "Password", "secret": migrate_pw},
+                    },
+                    "roles": {"@type": "Custom", "roleIds": {"#mail01-migrate": True}},
+                    "permissions": {"@type": "Inherit"},
+                    "encryptionAtRest": {"@type": "Disabled"},
+                    "timeZone": "America/Phoenix",
+                }
+            },
+        },
+    ]
+    return "\n".join(json.dumps(op, separators=(",", ":")) for op in ops) + "\n"
+
 SERVICE = "stalwart-mail"
 DROP_DIR = "/run/systemd/system/stalwart-mail.service.d"
 DROP = DROP_DIR + "/zz-mail01-stalwart-bootstrap.conf"
@@ -187,26 +246,53 @@ def main():
 
         with open(BOOTSTRAP_PLAN) as f:
             plan = f.read()
+        migrate_pw = None
+        if args.update_apply_role or args.initialize:
+            if os.path.isfile(MIGRATE_PW_FILE):
+                with open(MIGRATE_PW_FILE) as f:
+                    migrate_pw = f.read().strip()
+                if not migrate_pw:
+                    raise RuntimeError(MIGRATE_PW_FILE + " is empty")
+            else:
+                say("warning: " + MIGRATE_PW_FILE + " not found; skipping mail01-migrate service account (switch generation first)")
+
         if args.update_apply_role:
-            roles = []
+            user_roles = []
+            apply_roles = []
             with open(EVERYDAY_PLAN) as f:
                 for line in f:
                     if not line.strip():
                         continue
                     op = json.loads(line)
-                    if op.get("object") == "Role" and "mail01-apply" in op.get("value", {}):
-                        roles.append({
-                            "@type": "upsert",
-                            "object": "Role",
-                            "matchOn": op["matchOn"],
-                            "value": {"mail01-apply": op["value"]["mail01-apply"]},
-                        })
-            if len(roles) != 1:
-                raise RuntimeError("expected exactly one Mail01 Apply role in " + EVERYDAY_PLAN)
-            plan = json.dumps(roles[0], separators=(",", ":")) + "\n" + plan
+                    if op.get("object") == "Role":
+                        if "user" in op.get("value", {}):
+                            user_roles.append({
+                                "@type": "upsert",
+                                "object": "Role",
+                                "matchOn": op["matchOn"],
+                                "value": {"user": op["value"]["user"]},
+                            })
+                        if "mail01-apply" in op.get("value", {}):
+                            apply_roles.append({
+                                "@type": "upsert",
+                                "object": "Role",
+                                "matchOn": op["matchOn"],
+                                "value": {"mail01-apply": op["value"]["mail01-apply"]},
+                            })
+            if len(user_roles) != 1 or len(apply_roles) != 1:
+                raise RuntimeError("expected exactly one User role and one Mail01 Apply role in " + EVERYDAY_PLAN)
+            prefix = (
+                json.dumps(user_roles[0], separators=(",", ":")) + "\n"
+                + json.dumps(apply_roles[0], separators=(",", ":")) + "\n"
+            )
+            if migrate_pw:
+                prefix += migrate_plan_lines(migrate_pw)
+            plan = prefix + plan
         if args.initialize:
             with open(EVERYDAY_PLAN) as f:
                 plan = plan.rstrip("\n") + "\n" + f.read()
+            if migrate_pw:
+                plan = plan.rstrip("\n") + "\n" + migrate_plan_lines(migrate_pw)
 
         # Also avoid overlapping with manual recovery sessions using the older paths.
         legacy = (
@@ -231,7 +317,7 @@ def main():
             p = run(["stalwart-cli", "--no-color", "--url", URL, *cli_args], timeout=300, env=env)
             for stream, target in ((p.stdout, sys.stdout), (p.stderr, sys.stderr)):
                 if stream:
-                    target.write(stream.replace(password, "[REDACTED]"))
+                    target.write(stream.replace(password, "[REDACTED]").replace(migrate_pw or password, "[REDACTED]"))
                     target.flush()
             if p.returncode:
                 raise RuntimeError("stalwart-cli " + cli_args[0] + " failed")
@@ -260,7 +346,7 @@ def main():
                 failed = True
                 for sig in SIGNALS:
                     signal.signal(sig, signal.SIG_IGN)
-                say(str(e).replace(password, "[REDACTED]"), error=True)
+                say(str(e).replace(password, "[REDACTED]").replace(migrate_pw or password, "[REDACTED]"), error=True)
             finally:
                 for sig in SIGNALS:
                     signal.signal(sig, signal.SIG_IGN)
@@ -269,7 +355,7 @@ def main():
                         cleanup(created)
                     except Exception as e:
                         failed = True
-                        say(str(e).replace(password, "[REDACTED]"), error=True)
+                        say(str(e).replace(password, "[REDACTED]").replace(migrate_pw or password, "[REDACTED]"), error=True)
         if failed:
             return 1
         say("bootstrap plan applied.")
