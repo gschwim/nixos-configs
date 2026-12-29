@@ -243,17 +243,21 @@ for `email2.bitrail.com` instead of Stalwart's built-in self-signed one.
 - Stalwart reads those files through one file-backed `Certificate` object.
   `mail01-stalwart-apply` creates that object if it is missing (matched by
   file path, because `Certificate` has no name field) and runs
-  `systemctl reload stalwart-mail`, which sends SIGHUP. Stalwart re-reads the
-  certificate files on SIGHUP without restarting.
+  `systemctl reload stalwart-mail`. `query Certificate` does not return file
+  paths, so the script reads each object with `get Certificate` to match.
+- `systemctl reload stalwart-mail` does not signal Stalwart. Stalwart 1.2
+  exits on SIGHUP. `ExecReload` runs `mail01-stalwart-reload-tls`, which calls
+  the `ReloadTlsCertificates` action with the apply API key, so Stalwart
+  re-reads the certificate files without a restart.
 - On renewal, the ACME hook runs `systemctl try-reload-or-restart
-  stalwart-mail`. `ExecReload` on `stalwart-mail` is `kill -HUP $MAINPID`, so
-  this is a reload, not a restart.
+  stalwart-mail`. Because `ExecReload` is set, this is a reload, not a
+  restart.
 - Until Let's Encrypt has issued the certificate, NixOS keeps a self-signed
   placeholder in that directory (no `acme-success` file). The apply step skips
   it, and Stalwart keeps its built-in certificate.
 - The apply API key needs `sysCertificateGet`, `sysCertificateQuery`,
-  `sysCertificateCreate` and `sysCertificateUpdate` on the `Mail01 Apply`
-  role. An existing mail01 needs one
+  `sysCertificateCreate`, `sysCertificateUpdate` and
+  `actionReloadTlsCertificates` on the `Mail01 Apply` role. An existing mail01 needs one
   `sudo mail01-stalwart-bootstrap --update-apply-role` to add them.
 
 The Cloudflare token is the agenix secret
