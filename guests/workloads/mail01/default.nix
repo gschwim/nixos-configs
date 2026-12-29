@@ -30,7 +30,7 @@
 #     nodejs_24 24.22.3. Stalwart 1.x stores config in RocksDB; the 25.11
 #     module cannot drive it, so this overlay runs a native systemd unit.
 #   Elasticsearch stays on 25.11's 7.17.27 (unstable still ships 7.17 only).
-{ lib, pkgs, inputs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 let
   pkgsUnstable = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
 
@@ -45,6 +45,24 @@ let
   # email2.bitrail.com; at cutover change this one line to
   # https://email.bitrail.com.
   jmapPublicUrl = "https://email2.bitrail.com";
+
+  # TLS certificate for IMAP/SMTP (993, 465, 587, and STARTTLS on 25).
+  # NixOS ACME (lego) on mail01 gets a Let's Encrypt certificate with a
+  # DNS-01 challenge through Cloudflare, so issuance does not depend on where
+  # the name resolves (email2 and email still point at Zimbra publicly).
+  # Files: /var/lib/acme/${tlsCertName}/{fullchain.pem,key.pem}, group
+  # stalwart-mail, key group-readable (0640).
+  #
+  # The Cloudflare API token (Zone:Read + Zone:DNS:Edit on bitrail.com only)
+  # is the agenix secret secrets/mail01-cloudflare-dns-api-token.age. Until
+  # that file is committed, ACME stays off and nothing else changes.
+  #
+  # Cutover to email.bitrail.com: add "email.bitrail.com" to
+  # tlsCertExtraNames (one certificate then covers both names) and rebuild.
+  tlsCertName = "email2.bitrail.com";
+  tlsCertExtraNames = [ ];
+  cloudflareTokenSecret = ../../../secrets/mail01-cloudflare-dns-api-token.age;
+  tlsAcmeEnabled = builtins.pathExists cloudflareTokenSecret;
 
   bulwarkStandalone = pkgsUnstable.stdenv.mkDerivation {
     pname = "bulwark-webmail";
@@ -93,7 +111,7 @@ let
   '';
   stalwartApply = pkgs.writeShellApplication {
     name = "mail01-stalwart-apply";
-    runtimeInputs = with pkgs; [ curl coreutils ];
+    runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd ];
     text = ''
       PATH=${pkgsUnstable.stalwart-cli}/bin:$PATH
     '' + builtins.readFile ./stalwart-apply.sh;
@@ -139,6 +157,33 @@ in
     owner = "root";
     group = "root";
     mode  = "0400";
+  };
+
+  # Cloudflare DNS-01 token for the IMAP/SMTP certificate (optional until
+  # secrets/mail01-cloudflare-dns-api-token.age is committed).
+  age.secrets."mail01-cloudflare-dns-api-token" = lib.mkIf tlsAcmeEnabled {
+    file  = cloudflareTokenSecret;
+    owner = "root";
+    group = "root";
+    mode  = "0400";
+  };
+
+  security.acme = lib.mkIf tlsAcmeEnabled {
+    acceptTerms    = true;
+    defaults.email = "schwim@bitrail.com";
+    certs.${tlsCertName} = {
+      extraDomainNames = tlsCertExtraNames;
+      dnsProvider = "cloudflare";
+      # lego reads CF_DNS_API_TOKEN_FILE; systemd loads the credential as
+      # root, so the token stays root-only on disk.
+      credentialFiles."CF_DNS_API_TOKEN_FILE" =
+        config.age.secrets."mail01-cloudflare-dns-api-token".path;
+      # dmz106 cannot use LAN DNS; the gateway and public resolvers both work.
+      dnsResolver = "1.1.1.1:53";
+      group = "stalwart-mail";
+      # Reload (SIGHUP), never restart, when a new certificate is installed.
+      reloadServices = [ "stalwart-mail.service" ];
+    };
   };
 
   networking.hostName = "mail01";
@@ -194,6 +239,7 @@ in
   ];
 
   environment.etc."stalwart-mail/plan.ndjson".source = everydayPlan;
+  environment.etc."stalwart-mail/tls-cert.sh".source = ./stalwart-tls-cert.sh;
   environment.etc."stalwart-mail/bootstrap.ndjson".source = bootstrapPlan;
 
   users.groups.stalwart-mail = { };
@@ -249,6 +295,11 @@ in
       RestartSec = 5;
       LimitNOFILE = 65536;
       AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+      # "systemctl reload stalwart-mail" makes Stalwart re-read its TLS
+      # certificates (SIGHUP) without a restart. The ACME renewal hook and
+      # mail01-stalwart-apply use it. Without ExecReload, systemd's
+      # try-reload-or-restart would restart the service instead.
+      ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
       CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       StateDirectory = "stalwart-mail";
       # Stalwart logs to /var/log/stalwart (Tracer path); ProtectSystem=strict

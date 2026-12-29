@@ -35,3 +35,6 @@ fi
 
 echo "stalwart-apply: plan applied. Restart stalwart-mail if listeners changed."
 echo "stalwart-apply: local Domains upserted with allowRelaying and custom sub-addressing."
+
+# Point Stalwart at the Let's Encrypt certificate from NixOS ACME, if issued.
+bash "${STALWART_TLS_CERT_SCRIPT:-/etc/stalwart-mail/tls-cert.sh}"

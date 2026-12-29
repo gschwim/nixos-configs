@@ -230,6 +230,59 @@ Run `sudo mail01-stalwart-bootstrap` to register or change the OAuth callbacks f
 the existing `lan-webui` client.
 
 
+## TLS certificate for IMAP/SMTP
+
+Ports 993, 465 and 587 (and STARTTLS on 25) serve a Let's Encrypt certificate
+for `email2.bitrail.com` instead of Stalwart's built-in self-signed one.
+
+- NixOS ACME (lego) on mail01 requests and renews it with a DNS-01 challenge
+  through Cloudflare. DNS-01 does not depend on where the name resolves, so it
+  works while `email2.bitrail.com` and `email.bitrail.com` still point at
+  Zimbra publicly. Files: `/var/lib/acme/email2.bitrail.com/fullchain.pem` and
+  `key.pem` (group `stalwart-mail`, key 0640).
+- Stalwart reads those files through one file-backed `Certificate` object.
+  `mail01-stalwart-apply` creates that object if it is missing (matched by
+  file path, because `Certificate` has no name field) and runs
+  `systemctl reload stalwart-mail`, which sends SIGHUP. Stalwart re-reads the
+  certificate files on SIGHUP without restarting.
+- On renewal, the ACME hook runs `systemctl try-reload-or-restart
+  stalwart-mail`. `ExecReload` on `stalwart-mail` is `kill -HUP $MAINPID`, so
+  this is a reload, not a restart.
+- Until Let's Encrypt has issued the certificate, NixOS keeps a self-signed
+  placeholder in that directory (no `acme-success` file). The apply step skips
+  it, and Stalwart keeps its built-in certificate.
+- The apply API key needs `sysCertificateGet`, `sysCertificateQuery`,
+  `sysCertificateCreate` and `sysCertificateUpdate` on the `Mail01 Apply`
+  role. An existing mail01 needs one
+  `sudo mail01-stalwart-bootstrap --update-apply-role` to add them.
+
+The Cloudflare token is the agenix secret
+`secrets/mail01-cloudflare-dns-api-token.age`, encrypted to blushda, pleiades
+and mail01's SSH host key. It holds only the token. ACME is enabled only when
+that file exists in the repo. Create the token in Cloudflare with
+**Zone : Read** and **Zone : DNS : Edit**, limited to the `bitrail.com` zone.
+Then, from `secrets/`:
+
+```sh
+nix --extra-experimental-features 'nix-command flakes' \
+    run github:ryantm/agenix -- -i ~/.config/sops/age/keys.txt \
+                                -e mail01-cloudflare-dns-api-token.age
+```
+
+Paste the token only, save, and commit the `.age` file.
+
+After deploying, run `sudo mail01-stalwart-apply`. Check the result with
+`systemctl status acme-order-renew-email2.bitrail.com` and by connecting to
+port 993 with SNI `email2.bitrail.com`.
+
+Clients must connect by name, `email2.bitrail.com`, not by IP, or the name
+check fails. On the LAN, resolve `email2.bitrail.com` to `172.16.6.105`
+(hosts entry or LAN DNS). Public DNS still points it at Zimbra.
+
+At cutover to `email.bitrail.com`, add `"email.bitrail.com"` to
+`tlsCertExtraNames` in `default.nix` and rebuild. The certificate is then
+reissued with both names.
+
 ## Recipient validation during Zimbra coexistence
 
 The installed /etc/stalwart-mail/plan.ndjson is stalwart-plan.ndjson plus

@@ -153,6 +153,12 @@ in {
 
   "mail01-stalwart-apply-api-key.age".publicKeys = mail01ApplyAccess;
 
+  # Cloudflare API token (Zone:Read + Zone:DNS:Edit, bitrail.com only) that
+  # mail01's NixOS ACME uses for the DNS-01 challenge of the IMAP/SMTP
+  # Let's Encrypt certificate. Same recipients as the apply key.
+  # The file holds only the token. mail01 enables ACME once this file exists.
+  "mail01-cloudflare-dns-api-token.age".publicKeys = mail01ApplyAccess;
+
   # Per-host user keypair (CA-signed for outbound SSH from that host).
   # See modules/host.nix `my.host.management` and scripts/provision-user-key.sh.
   "users/pleiades_schwim_id_ed25519.age".publicKeys = pleiadesOnly;
