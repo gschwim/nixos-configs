@@ -31,6 +31,7 @@
     ./derper.nix
     ./zeppbridge.nix
     ./housekeeping.nix
+    ./oom-protect.nix
     ./ferb-preview.nix
   ];
 
