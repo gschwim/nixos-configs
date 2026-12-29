@@ -152,7 +152,7 @@ in
     stalwartApply
   ];
 
-  environment.etc."stalwart-mail/plan.ndjson".source = ./stalwart-plan.ndjson;
+  environment.etc."stalwart-mail/plan.ndjson".source = pkgs.writeText "stalwart-plan.ndjson" (import ./stalwart-plan.nix { inherit lib; });
 
   users.groups.stalwart-mail = { };
   users.users.stalwart-mail = {

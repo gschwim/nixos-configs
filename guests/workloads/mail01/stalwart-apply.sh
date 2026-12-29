@@ -28,7 +28,9 @@ for _ in $(seq 1 60); do
 done
 
 stalwart-cli --url "$URL" apply --file "$PLAN_FILE"
-stalwart-cli --url "$URL" create Action/ReloadSettings || true
+if ! stalwart-cli --url "$URL" create Action/ReloadSettings --json '{}'; then
+  die "plan applied, but reloading Stalwart settings failed"
+fi
 
 echo "stalwart-apply: plan applied. Restart stalwart-mail if listeners changed."
 echo "stalwart-apply: local Domains upserted with allowRelaying and custom sub-addressing."
