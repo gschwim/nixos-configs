@@ -49,7 +49,7 @@ def migrate_plan_lines(migrate_pw):
             "@type": "upsert",
             "object": "Role",
             "matchOn": ["description"],
-            "value": {"mail01-migrate": MIGRATE_ROLE},
+            "value": {"mail01-migrate-role": MIGRATE_ROLE},
         },
         {
             "@type": "upsert",
@@ -64,7 +64,7 @@ def migrate_plan_lines(migrate_pw):
                     "credentials": {
                         "0": {"@type": "Password", "secret": migrate_pw},
                     },
-                    "roles": {"@type": "Custom", "roleIds": {"#mail01-migrate": True}},
+                    "roles": {"@type": "Custom", "roleIds": {"#mail01-migrate-role": True}},
                     "permissions": {"@type": "Inherit"},
                     "encryptionAtRest": {"@type": "Disabled"},
                     "timeZone": "America/Phoenix",
