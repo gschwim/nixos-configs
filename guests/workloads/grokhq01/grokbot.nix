@@ -50,6 +50,9 @@ in {
       User = user;
       WorkingDirectory = home;
       Restart = "always";
+      # 2026-12-11 Finn: xdg-document-portal ignores SIGTERM, so every stop waited the full 90s default before SIGKILL,
+      # which equals the box egress-tunnel grace (90s) and expired it on each restart. Kill stragglers after 15s instead.
+      TimeoutStopSec = 15;
       RestartSec = 10;
     };
     script = ''
@@ -77,6 +80,55 @@ in {
     '';
   };
 
+
+  # 2026-12-11 Finn: tunnel watchdog. After some grokbot-app restarts the desktop never dials the box's egress
+  # tunnel (wss ...-8790.*.cursorvm.com) until the window gets UI input (observed: a click on :50 produced the
+  # connect within 1s). Every 30s, as schwim: if grokbot-app has been up >=30s and the app has no ESTABLISHED
+  # connection to the box's tunnel endpoint(s) for >=30s, send a harmless click on blank chat background on :50.
+  # Rate-limited to one nudge per 120s. Logs to the journal (journalctl -t grokbot-tunnel-watchdog).
+  systemd.services.grokbot-tunnel-watchdog = {
+    description = "Grok Bot: nudge display ${display} if the egress tunnel is not dialed";
+    after = [ "grokbot-app.service" ];
+    path = with pkgs; [ coreutils gawk gnugrep iproute2 jq getent xdotool systemd ];
+    environment = xEnv;
+    serviceConfig = {
+      Type = "oneshot";
+      User = user;
+      RuntimeDirectory = "grokbot-watchdog";
+      RuntimeDirectoryPreserve = "yes";
+    };
+    script = ''
+      st=/run/grokbot-watchdog
+      log() { echo "$*" | systemd-cat -t grokbot-tunnel-watchdog -p info; }
+      systemctl is-active --quiet grokbot-app.service || { rm -f $st/down-since; exit 0; }
+      up=$(systemctl show grokbot-app.service -p ActiveEnterTimestampMonotonic --value)
+      now=$(awk '{printf "%d", $1*1000000}' /proc/uptime)
+      [ $(( (now - up) / 1000000 )) -ge 30 ] || exit 0
+      hosts=$(jq -r '.egressTunnelCommittedBoxUrls[]? | sub("^wss://";"") | sub("/.*$";"")' "${home}/.grokbot/settings.json" 2>/dev/null | sort -u)
+      ips=$(for h in $hosts; do getent ahostsv4 "$h" | awk '{print $1}'; done | sort -u)
+      connected=0
+      for ip in $ips; do
+        if ss -tnp state established "dst $ip:443" 2>/dev/null | grep -q grok-bot; then connected=1; break; fi
+      done
+      t=$(date +%s)
+      if [ "$connected" = 1 ]; then
+        [ -f $st/down-since ] && log "tunnel endpoint connected again"
+        rm -f $st/down-since; exit 0
+      fi
+      [ -f $st/down-since ] || { echo $t > $st/down-since; log "no tunnel connection from app; watching"; exit 0; }
+      [ $(( t - $(cat $st/down-since) )) -ge 30 ] || exit 0
+      last=$(cat $st/last-nudge 2>/dev/null || echo 0)
+      [ $(( t - last )) -ge 120 ] || exit 0
+      echo $t > $st/last-nudge
+      log "no tunnel connection for >=30s; nudging :50 (click on blank chat background)"
+      xdotool mousemove 1195 422 click 1 || log "xdotool failed"
+    '';
+  };
+
+  systemd.timers.grokbot-tunnel-watchdog = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "2min"; OnUnitActiveSec = "30s"; AccuracySec = "5s"; };
+  };
   networking.firewall.interfaces.enp5s0.allowedTCPPorts = [ 5950 ];
   # DERP relay ports now live in grokhq01-derper.nix.
 
