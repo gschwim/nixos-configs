@@ -109,6 +109,27 @@ let
     #!${pkgs.python3.interpreter}
     ${builtins.readFile ./es-ngram-apply.py}
   '';
+  # Stalwart 1.2 exits on SIGHUP, so "systemctl reload stalwart-mail" must not
+  # signal it. ExecReload runs this instead: it asks Stalwart to re-read its TLS
+  # certificates through the ReloadTlsCertificates action, using the apply API
+  # key (Mail01 Apply needs actionReloadTlsCertificates). The "+" prefix runs it
+  # as root outside the service sandbox, so it can read the root-only key.
+  stalwartReloadTls = pkgs.writeShellApplication {
+    name = "mail01-stalwart-reload-tls";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      # stalwart-cli caches under $HOME/.cache; the service runs with
+      # HOME=/var/empty on a read-only /var.
+      export HOME=/tmp XDG_CACHE_HOME=/tmp
+      KEY_FILE=/run/agenix/mail01-stalwart-apply-api-key
+      [ -r "$KEY_FILE" ] || { echo "stalwart-reload-tls: missing $KEY_FILE" >&2; exit 1; }
+      STALWART_TOKEN="$(tr -d '\n' < "$KEY_FILE")"
+      export STALWART_TOKEN
+      [ -n "$STALWART_TOKEN" ] || { echo "stalwart-reload-tls: $KEY_FILE is empty" >&2; exit 1; }
+      exec ${lib.getExe pkgsUnstable.stalwart-cli} --no-color --url http://127.0.0.1:8080 create Action/ReloadTlsCertificates --json '{}'
+    '';
+  };
+
   stalwartApply = pkgs.writeShellApplication {
     name = "mail01-stalwart-apply";
     runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd ];
@@ -187,7 +208,8 @@ in
       # dmz106 cannot use LAN DNS; the gateway and public resolvers both work.
       dnsResolver = "1.1.1.1:53";
       group = "stalwart-mail";
-      # Reload (SIGHUP), never restart, when a new certificate is installed.
+      # Reload, never restart, when a new certificate is installed. The reload
+      # runs stalwartReloadTls (ReloadTlsCertificates action), not SIGHUP.
       reloadServices = [ "stalwart-mail.service" ];
     };
   };
@@ -302,10 +324,11 @@ in
       LimitNOFILE = 65536;
       AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
       # "systemctl reload stalwart-mail" makes Stalwart re-read its TLS
-      # certificates (SIGHUP) without a restart. The ACME renewal hook and
-      # mail01-stalwart-apply use it. Without ExecReload, systemd's
-      # try-reload-or-restart would restart the service instead.
-      ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
+      # certificates through the ReloadTlsCertificates action, without a
+      # restart. Never use SIGHUP: Stalwart 1.2 exits on it. The ACME renewal
+      # hook and mail01-stalwart-apply use this reload. Without ExecReload,
+      # systemd's try-reload-or-restart would restart the service instead.
+      ExecReload = "+${lib.getExe stalwartReloadTls}";
       CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
       StateDirectory = "stalwart-mail";
       # Stalwart logs to /var/log/stalwart (Tracer path); ProtectSystem=strict

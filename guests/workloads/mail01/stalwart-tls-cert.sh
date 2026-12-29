@@ -3,8 +3,9 @@
 #
 # Stalwart stores certificates as Certificate objects. A file-backed object
 # points at fullchain.pem and key.pem, and Stalwart re-reads those files on
-# SIGHUP, which the ACME renewal hook sends through
-# "systemctl reload stalwart-mail". This step only makes sure that exactly the
+# the ReloadTlsCertificates action. Stalwart 1.2 exits on SIGHUP, so
+# "systemctl reload stalwart-mail" runs that action (see ExecReload) instead of
+# sending SIGHUP. This step only makes sure that exactly the
 # object for CERT_DIR exists. It never copies key material into Stalwart.
 #
 # Certificate has no label property, so a plan upsert could not match it
@@ -42,18 +43,31 @@ if ! listing="$(cli query Certificate --json 2>&1)"; then
 fi
 
 # Prints "<id> <chain path> <key path>" for every Certificate object.
-entries="$(printf '%s\n' "$listing" | jq -r '
-  select(type == "object")
-  | [ (.id // ""),
-      (if (.certificate | type) == "object" then (.certificate.filePath // "") else "" end),
-      (if (.privateKey | type) == "object" then (.privateKey.filePath // "") else "" end) ]
-  | @tsv')" || fail "could not parse the Certificate listing"
+# "query Certificate" only returns id and subjectAlternativeNames, not the
+# file paths, so read each object with "get".
+ids="$(printf '%s\n' "$listing" | jq -r 'select(type == "object") | .id // empty')" \
+  || fail "could not parse the Certificate listing"
+entries=""
+for id in $ids; do
+  obj="$(cli get Certificate "$id" --json)" || fail "reading Certificate $id failed"
+  line="$(printf '%s\n' "$obj" | jq -r '
+    select(type == "object")
+    | [ (.id // ""),
+        (if (.certificate | type) == "object" then (.certificate.filePath // "") else "" end),
+        (if (.privateKey | type) == "object" then (.privateKey.filePath // "") else "" end) ]
+    | @tsv')" || fail "could not parse Certificate $id"
+  entries="${entries}${line}"$'\n'
+done
 
 matches="$(printf '%s\n' "$entries" | awk -F '\t' -v c="$CHAIN" '$2 == c { print $1 }')"
 count="$(printf '%s' "$matches" | grep -c . || true)"
 
 if [ "$count" -gt 1 ]; then
-  fail "more than one Certificate object points at $CHAIN (ids: $(echo $matches)). Remove the extras in the Stalwart admin UI, then rerun."
+  # The apply key cannot destroy Certificate objects, so do not fail here:
+  # identical file-backed objects serve the same files. Keep the first.
+  say "warning: $count Certificate objects point at $CHAIN (ids: $(echo $matches)); using the first. An administrator can remove the extras."
+  matches="$(printf '%s\n' "$matches" | head -n 1)"
+  count=1
 fi
 
 body="$(jq -cn --arg c "$CHAIN" --arg k "$KEY" \
