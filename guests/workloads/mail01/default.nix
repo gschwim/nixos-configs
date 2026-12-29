@@ -114,6 +114,19 @@ let
 
   ipv4Rule = source: port:
     "ip saddr ${source} tcp dport ${toString port} accept";
+  # Keep the PWA install prompt hidden. Remote images stay blocked until the
+  # user loads them for a message or trusts the sender.
+  bulwarkPolicy = pkgs.writeText "bulwark-policy.json" (builtins.toJSON {
+    organisation.devices.noInstallPrompt = true;
+    defaults.externalContentPolicy = "ask";
+    # Keep sender favicons (DuckDuckGo) and BIMI logo lookups off.
+    restrictions.senderFavicons = { locked = true; value = false; };
+    features = {
+      pluginsEnabled = false;
+      # Load requested images directly in the user's browser.
+      remoteContentProxyEnabled = false;
+    };
+  });
 in
 {
   # agenix for this guest only. Guests have no bootstrap age key, so mail01
@@ -194,8 +207,6 @@ in
     "d /var/lib/bulwark/plugin-secrets 0700 bulwark bulwark -"
     "d /var/lib/bulwark/version-check 0750 bulwark bulwark -"
     "d /var/lib/bulwark/license 0750 bulwark bulwark -"
-    # Org policy: hide Bulwark's PWA install prompt.
-    "f /var/lib/bulwark/admin/policy.json 0640 bulwark bulwark - \"{\"organisation\":{\"devices\":{\"noInstallPrompt\":true}}}\""
   ];
 
   # Data-store pointer only. Listeners, search store, and relay live in
@@ -297,7 +308,15 @@ in
       HOSTNAME = "0.0.0.0";
       JMAP_SERVER_URL = jmapPublicUrl;
       JMAP_INTERNAL_SERVER_URL = "http://127.0.0.1:8080";
-      NO_THIRD_PARTY_TRAFFIC = "true";
+      # Allow users to load remote images per message; disable other outbound
+      # Bulwark features individually. Sender icons are disabled by policy.json.
+      NO_THIRD_PARTY_TRAFFIC = "false";
+      BULWARK_TELEMETRY = "off";
+      BULWARK_TELEMETRY_ERRORS = "off";
+      BULWARK_UPDATE_CHECK = "off";
+      BULWARK_LICENSE_SYNC = "off";
+      CONNECTOR_ENABLED = "false";
+      OTEL_SDK_DISABLED = "true";
       COOKIE_SECURE = "true";
       SESSION_SECRET_FILE = bulwarkSecret;
       ADMIN_CONFIG_DIR = "/var/lib/bulwark/admin";
@@ -313,6 +332,12 @@ in
       User = "bulwark";
       Group = "bulwark";
       WorkingDirectory = "${bulwarkStandalone}/lib/bulwark";
+      ExecStartPre = pkgs.writeShellScript "bulwark-policy" ''
+        # Replace the existing policy atomically before Bulwark starts; tmpfiles
+        # f would leave an existing file unchanged.
+        ${pkgs.coreutils}/bin/install -m 0640 ${bulwarkPolicy} /var/lib/bulwark/admin/.policy.json.tmp
+        ${pkgs.coreutils}/bin/mv -f /var/lib/bulwark/admin/.policy.json.tmp /var/lib/bulwark/admin/policy.json
+      '';
       ExecStart = "${bulwarkStandalone}/bin/bulwark";
       Restart = "on-failure";
       RestartSec = 2;
