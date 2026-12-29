@@ -31,6 +31,8 @@
     ./derper.nix
     ./zeppbridge.nix
     ./housekeeping.nix
+    ./lan-trust.nix
+    ./incus-cli.nix
     ./oom-protect.nix
     ./ferb-preview.nix
   ];

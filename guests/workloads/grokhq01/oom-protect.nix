@@ -11,7 +11,7 @@
 #   3. caps finn's user slice (uid 1000), and gives every other user slice a
 #      looser default cap, so one bot job hits its own cgroup limit instead of
 #      taking the whole host down.
-{ ... }:
+{ pkgs, ... }:
 {
   # 1. zram swap. Kernel 6.12.90 has CONFIG_ZRAM=m with zstd.
   #    50% of 7.7 GB is about 3.8 GB of swap space; zstd typically compresses
@@ -32,12 +32,18 @@
   # 3a. Default cap for every per-user slice (user-<uid>.slice).
   #     Bot accounts other than finn use well under 100 MB today, so 6G is
   #     generous; it only stops a single account from exhausting 7.7 GB.
-  systemd.slices."user-" = {
-    sliceConfig = {
-      MemoryHigh = "5500M";
-      MemoryMax = "6G";
-    };
-  };
+  #     Must be a drop-in directory user-.slice.d/: systemd applies drop-ins from the
+  #     dash-truncated prefix to every user-<uid>.slice. A plain unit file named
+  #     user-.slice (what systemd.slices."user-" writes) would not apply to them.
+  #     Installed through systemd.packages, which copies *.d drop-in directories into
+  #     /etc/systemd/system (environment.etc cannot write inside that generated directory).
+  systemd.packages = [
+    (pkgs.writeTextDir "etc/systemd/system/user-.slice.d/50-oom-protect.conf" ''
+      [Slice]
+      MemoryHigh=5500M
+      MemoryMax=6G
+    '')
+  ];
 
   # 3b. finn (uid 1000) runs admin and migration jobs over SSH, and derper runs
   #     as finn but as a system service, so it is not in this slice.
