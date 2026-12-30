@@ -154,6 +154,10 @@ in {
   "mail01-stalwart-apply-api-key.age".publicKeys = mail01ApplyAccess;
   "mail01-migrate-password.age".publicKeys = mail01ApplyAccess;
 
+  # Bulwark session secret: encrypts sessions and synced user settings.
+  # Keep the value stable; changing it makes existing synced settings unreadable.
+  "mail01-bulwark-session-secret.age".publicKeys = mail01ApplyAccess;
+
   # Cloudflare API token (Zone:Read + Zone:DNS:Edit, bitrail.com only) that
   # mail01's NixOS ACME uses for the DNS-01 challenge of the IMAP/SMTP
   # Let's Encrypt certificate. Same recipients as the apply key.

@@ -37,7 +37,7 @@ let
   # Flip to true at MX cutover to open 25/465/587/993 on every interface.
   openPublicMailPorts = true;
 
-  bulwarkSecret = "/var/lib/bulwark/session-secret";
+  bulwarkSecret = config.age.secrets."mail01-bulwark-session-secret".path;
 
   # Public JMAP URL browsers use. web01 terminates HTTPS and proxies to
   # mail01:8080. Browsers talk to Stalwart directly (Bulwark does not
@@ -182,6 +182,12 @@ in
     file  = ../../../secrets/mail01-stalwart-apply-api-key.age;
     owner = "root";
     group = "root";
+    mode  = "0400";
+  };
+  age.secrets."mail01-bulwark-session-secret" = {
+    file  = ../../../secrets/mail01-bulwark-session-secret.age;
+    owner = "bulwark";
+    group = "bulwark";
     mode  = "0400";
   };
   age.secrets."mail01-migrate-password" = {
@@ -428,6 +434,7 @@ in
       OTEL_SDK_DISABLED = "true";
       COOKIE_SECURE = "true";
       SESSION_SECRET_FILE = bulwarkSecret;
+      SETTINGS_SYNC_ENABLED = "true";
       ADMIN_CONFIG_DIR = "/var/lib/bulwark/admin";
       ADMIN_STATE_DIR = "/var/lib/bulwark/admin-state";
       TELEMETRY_DATA_DIR = "/var/lib/bulwark/telemetry";

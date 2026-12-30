@@ -54,17 +54,17 @@ heap, and the unstable pin's `nodejs_26` is 26.14.0, below Bulwark's
   requires `index.max_ngram_diff: 9` for that gram range.
 - Bulwark on `:3000`
 
-## Secrets (never in git)
+## Secrets
 
-Mode 600, outside the Nix store:
+The Bulwark session secret (>= 32 chars) is agenix-encrypted in
+[secrets/mail01-bulwark-session-secret.age](../../../secrets/mail01-bulwark-session-secret.age).
+It is decrypted at activation to `/run/agenix/mail01-bulwark-session-secret`
+(bulwark 0400, ramfs). It encrypts Bulwark sessions and the encrypted
+per-account settings synced to `/var/lib/bulwark/settings`
+(`SETTINGS_SYNC_ENABLED=true`). Keep its value stable across rebuilds.
 
-```
-# Bulwark session secret (>= 32 chars)
-install -d -m 0750 -o bulwark -g bulwark /var/lib/bulwark
-openssl rand -base64 32 > /var/lib/bulwark/session-secret
-chown bulwark:bulwark /var/lib/bulwark/session-secret
-chmod 600 /var/lib/bulwark/session-secret
-```
+On a new installation, generate the secret with `openssl rand -base64 32`
+and store it directly in that agenix file.
 
 `mail01-stalwart-apply` does not use the Stalwart admin password. It
 authenticates with a scoped API key (Bearer token) belonging to the service
@@ -93,7 +93,7 @@ delete the old key in Stalwart.
 ## First boot
 
 1. Rebuild mail01.
-2. Seed the Bulwark session secret and restart `bulwark`.
+2. Confirm `bulwark.service` is running with its agenix session secret.
 3. Open Stalwart's setup wizard through
    `https://email2.bitrail.com/admin/` (users1 `172.16.1.0/24` only)
    or complete recovery-mode bootstrap.
