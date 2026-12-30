@@ -53,7 +53,7 @@ let
   # Files: /var/lib/acme/${tlsCertName}/{fullchain.pem,key.pem}, group
   # stalwart-mail, key group-readable (0640).
   #
-  # The Cloudflare API token (Zone:Read + Zone:DNS:Edit on bitrail.com only)
+  # The Cloudflare API token (Zone:Read + Zone:DNS:Edit on bitrail.com and scottsdaleflyingclub.org)
   # is the agenix secret secrets/mail01-cloudflare-dns-api-token.age. Until
   # that file is committed, ACME stays off and nothing else changes.
   #
@@ -65,6 +65,9 @@ let
     "email.bitrail.com"
     "smtp.bitrail.com"
     "server.bitrail.com"
+    "imap.bitrail.com"
+    "mail.bitrail.com"
+    "smtp.scottsdaleflyingclub.org"
   ];
   cloudflareTokenSecret = ../../../secrets/mail01-cloudflare-dns-api-token.age;
   tlsAcmeEnabled = builtins.pathExists cloudflareTokenSecret;
