@@ -207,6 +207,28 @@ let
     }
   ];
 
+  # pepper@ also receives pepper@7e7.co and pepper@scottsdaleflyingclub.org.
+  # Keep the existing pepper.mira alias. Sub-addressing on each domain still
+  # delivers pepper+<anything>@ and pepper-<anything>@ to pepper@.
+  # App passwords are not declared here.
+  pepperAddressPlan = [
+    {
+      "@type" = "upsert";
+      object = "Account";
+      matchOn = [ "name" "domainId" ];
+      value.pepper = {
+        "@type" = "User";
+        name = "pepper";
+        domainId = "#bitrail.com";
+        aliases = {
+          "0" = { name = "pepper.mira"; domainId = "#bitrail.com"; };
+          "1" = { name = "pepper"; domainId = "#7e7.co"; };
+          "2" = { name = "pepper"; domainId = "#scottsdaleflyingclub.org"; };
+        };
+      };
+    }
+  ];
+
   # DKIM: Stalwart generated keys for each local domain on 2026-12-28
   # (dkimManagement Automatic, selectors v1-rsa-20261228 and
   # v1-ed25519-20261228). The private keys stay in Stalwart's database and are
@@ -263,4 +285,4 @@ let
 in
 assert lib.assertMsg (lib.all (a: builtins.match "[a-z0-9._]+@[a-z0-9.-]+" a != null) addresses)
   "zimbra-recipients.json must contain lowercase email addresses";
-basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ routingAndRecipientPlan ++ dkimPlan)
+basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ pepperAddressPlan ++ routingAndRecipientPlan ++ dkimPlan)
