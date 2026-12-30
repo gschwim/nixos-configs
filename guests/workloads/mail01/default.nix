@@ -57,10 +57,15 @@ let
   # is the agenix secret secrets/mail01-cloudflare-dns-api-token.age. Until
   # that file is committed, ACME stays off and nothing else changes.
   #
-  # Cutover to email.bitrail.com: add "email.bitrail.com" to
-  # tlsCertExtraNames (one certificate then covers both names) and rebuild.
+  # Public mail cutover: the same certificate also covers email.bitrail.com
+  # (clients and webmail), smtp.bitrail.com (the MX name) and
+  # server.bitrail.com (mail01's HELO name; the PTR of 184.183.25.50).
   tlsCertName = "email2.bitrail.com";
-  tlsCertExtraNames = [ ];
+  tlsCertExtraNames = [
+    "email.bitrail.com"
+    "smtp.bitrail.com"
+    "server.bitrail.com"
+  ];
   cloudflareTokenSecret = ../../../secrets/mail01-cloudflare-dns-api-token.age;
   tlsAcmeEnabled = builtins.pathExists cloudflareTokenSecret;
 
