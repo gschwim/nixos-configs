@@ -201,22 +201,6 @@ let
     }
   ];
 
-  # Public mail cutover. HELO/EHLO and the SMTP greeting use
-  # server.bitrail.com, because the PTR of 184.183.25.50 (mail01's future
-  # public IP) is server.bitrail.com and Cox cannot change it for now. The MX
-  # stays smtp.bitrail.com. If Cox later sets the PTR to smtp.bitrail.com,
-  # change this one value to smtp.bitrail.com.
-  # While outbound mail still relays through zimbra01, this name is only seen
-  # by zimbra01 on the LAN, which does not check it.
-  publicHeloHostname = "server.bitrail.com";
-  hostnamePlan = [
-    {
-      "@type" = "update";
-      object = "SystemSettings";
-      value.defaultHostname = publicHeloHostname;
-    }
-  ];
-
   # DKIM: Stalwart generated keys for each local domain on 2026-12-28
   # (dkimManagement Automatic, selectors v1-rsa-20261228 and
   # v1-ed25519-20261228). The private keys stay in Stalwart's database and are
@@ -271,4 +255,4 @@ let
 in
 assert lib.assertMsg (lib.all (a: builtins.match "[a-z0-9._]+@[a-z0-9.-]+" a != null) addresses)
   "zimbra-recipients.json must contain lowercase email addresses";
-basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ routingAndRecipientPlan ++ hostnamePlan ++ dkimPlan)
+basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ routingAndRecipientPlan ++ dkimPlan)

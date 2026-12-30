@@ -44,7 +44,7 @@ let
   # reverse-proxy mailbox traffic). Coexistence hostname is
   # email2.bitrail.com; at cutover change this one line to
   # https://email.bitrail.com.
-  jmapPublicUrl = "https://email2.bitrail.com";
+  jmapPublicUrl = "https://email.bitrail.com";
 
   # TLS certificate for IMAP/SMTP (993, 465, 587, and STARTTLS on 25).
   # NixOS ACME (lego) on mail01 gets a Let's Encrypt certificate with a
