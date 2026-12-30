@@ -222,6 +222,14 @@ let
         domainId = "#bitrail.com";
         # Eight bots have separate app passwords on pepper@ (default quota: 5).
         quotas.maxAppPasswords = 12;
+        # "j" is Pepper's existing membership in the schwim@7e7.co group.
+        # sfc-info shares the info@scottsdaleflyingclub.org mailbox (approved
+        # 2026-12-30). Group mail stays in the group mailbox; it is not copied
+        # to members' own inboxes.
+        memberGroupIds = {
+          "j" = true;
+          "#sfc-info" = true;
+        };
         # Stalwart accepts a plus address as a sender only when it is an exact
         # alias, so each bot's pepper+<bot>@ address is declared on all three domains.
         aliases = lib.listToAttrs (lib.imap0 (i: a: lib.nameValuePair (toString i) a) (
