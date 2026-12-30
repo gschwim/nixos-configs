@@ -22,4 +22,5 @@ if not string :is "${orig_addr}" "" {
 }
 
 # One redirect to the internal forwarding list; :copy keeps the message in info@.
-redirect :copy "info-forward@scottsdaleflyingclub.org";
+# The list name has no '-' or '+': sub-addressing would strip it back to info@.
+redirect :copy "infoforward@scottsdaleflyingclub.org";

@@ -4,7 +4,7 @@ let
   zimbra = builtins.fromJSON (builtins.readFile ./zimbra-recipients.json);
   addresses = lib.concatLists (lib.mapAttrsToList (mailbox: aliases: [ mailbox ] ++ aliases) zimbra);
   scriptName = "mail01-reject-unknown-recipient";
-  infoForwardList = "info-forward@scottsdaleflyingclub.org";
+  infoForwardList = "infoforward@scottsdaleflyingclub.org";
   localPart = "email_part(rcpt, 'local')";
   hasDash = "contains(${localPart}, '-')";
   hasPlus = "contains(${localPart}, '+')";
@@ -166,14 +166,17 @@ let
   ];
 
   # info@ forwarding list: exactly the three outside recipients Greg chose.
+  # The name must not contain '-' or '+': the domains' custom sub-addressing
+  # cuts the local part at the first '-' or '+', so "info-forward@" was
+  # delivered to info@ itself and the redirect looped (2026-12-30).
   # schwim@zxerex.com (a Zimbra forward) is deliberately not included.
   mailingListPlan = [
     {
       "@type" = "upsert";
       object = "MailingList";
       matchOn = [ "name" "domainId" ];
-      value."sfc-info-forward" = {
-        name = "info-forward";
+      value."sfc-infoforward" = {
+        name = "infoforward";
         domainId = "#scottsdaleflyingclub.org";
         description = "info@ outside forwards (reached only by info@'s Sieve redirect)";
         recipients = {
