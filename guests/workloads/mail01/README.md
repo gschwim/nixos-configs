@@ -95,7 +95,7 @@ delete the old key in Stalwart.
 1. Rebuild mail01.
 2. Confirm `bulwark.service` is running with its agenix session secret.
 3. Open Stalwart's setup wizard through
-   `https://email2.bitrail.com/admin/` (users1 `172.16.1.0/24` only)
+   `https://email.bitrail.com/admin/` (users1 `172.16.1.0/24` only)
    or complete recovery-mode bootstrap.
    `config.json` already points RocksDB at `/var/lib/stalwart-mail/db`.
    web01 proxies `/admin/` and `/account/` only for users1.
@@ -176,7 +176,7 @@ Inside mail01, change to the guest directory printed above. The remaining
 steps run there.
 
 1. Before changing anything, an administrator should confirm at
-   `https://email2.bitrail.com/admin/` that `MtaStageRcpt` has no existing RCPT
+   `https://email.bitrail.com/admin/` that `MtaStageRcpt` has no existing RCPT
    script to preserve and that all aliases of migrated users exist on mail01.
    Then build without switching and update `Mail01 Apply` as administrator.
    This adds `sysMtaStageRcptGet`, `sysMtaStageRcptUpdate`,
@@ -225,7 +225,7 @@ Default-deny inbound.
 - Public 25/465/587/993 only when `openPublicMailPorts` is true
 
 Stalwart's `/admin/` and `/account/` are reached through web01 at
-`https://email2.bitrail.com/admin/`, restricted to users1 `172.16.1.0/24`.
+`https://email.bitrail.com/admin/`, restricted to users1 `172.16.1.0/24`.
 Run `sudo mail01-stalwart-bootstrap` to register or change the OAuth callbacks for
 the existing `lan-webui` client.
 
@@ -233,12 +233,11 @@ the existing `lan-webui` client.
 ## TLS certificate for IMAP/SMTP
 
 Ports 993, 465 and 587 (and STARTTLS on 25) serve a Let's Encrypt certificate
-for `email2.bitrail.com` instead of Stalwart's built-in self-signed one.
+for `email.bitrail.com` instead of Stalwart's built-in self-signed one.
 
 - NixOS ACME (lego) on mail01 requests and renews it with a DNS-01 challenge
-  through Cloudflare. DNS-01 does not depend on where the name resolves, so it
-  works while `email2.bitrail.com` and `email.bitrail.com` still point at
-  Zimbra publicly. Files: `/var/lib/acme/email2.bitrail.com/fullchain.pem` and
+  through Cloudflare. DNS-01 does not depend on where the name resolves.
+  Files: `/var/lib/acme/email.bitrail.com/fullchain.pem` and
   `key.pem` (group `stalwart-mail`, key 0640).
 - Stalwart reads those files through one file-backed `Certificate` object.
   `mail01-stalwart-apply` creates that object if it is missing (matched by
@@ -276,16 +275,13 @@ nix --extra-experimental-features 'nix-command flakes' \
 Paste the token only, save, and commit the `.age` file.
 
 After deploying, run `sudo mail01-stalwart-apply`. Check the result with
-`systemctl status acme-order-renew-email2.bitrail.com` and by connecting to
-port 993 with SNI `email2.bitrail.com`.
+`systemctl status acme-order-renew-email.bitrail.com` and by connecting to
+port 993 with SNI `email.bitrail.com`.
 
-Clients must connect by name, `email2.bitrail.com`, not by IP, or the name
-check fails. On the LAN, resolve `email2.bitrail.com` to `172.16.6.105`
-(hosts entry or LAN DNS). Public DNS still points it at Zimbra.
-
-At cutover to `email.bitrail.com`, add `"email.bitrail.com"` to
+Clients must connect by a name on the certificate, such as `imap.bitrail.com`,
+not by IP, or the name check fails. To add a name, add it to
 `tlsCertExtraNames` in `default.nix` and rebuild. The certificate is then
-reissued with both names.
+reissued with the additional name.
 
 ## Recipient validation during Zimbra coexistence
 

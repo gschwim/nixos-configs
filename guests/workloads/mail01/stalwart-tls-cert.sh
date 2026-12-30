@@ -19,7 +19,7 @@
 set -euo pipefail
 
 URL="${STALWART_URL:-http://127.0.0.1:8080}"
-CERT_DIR="${MAIL01_TLS_CERT_DIR:-/var/lib/acme/email2.bitrail.com}"
+CERT_DIR="${MAIL01_TLS_CERT_DIR:-/var/lib/acme/email.bitrail.com}"
 CHAIN="$CERT_DIR/fullchain.pem"
 KEY="$CERT_DIR/key.pem"
 
@@ -74,7 +74,15 @@ body="$(jq -cn --arg c "$CHAIN" --arg k "$KEY" \
   '{certificate: {"@type": "File", filePath: $c}, privateKey: {"@type": "File", filePath: $k}}')"
 
 changed=0
-if [ "$count" -eq 0 ]; then
+# If the ACME certificate was renamed, move its single existing object to the
+# new files instead of creating a second object (the apply key cannot destroy
+# Certificate objects). Other certificate objects are left alone.
+previous="$(printf '%s\n' "$entries" | awk -F '\t' 'index($2, "/var/lib/acme/") == 1 && $2 ~ /\/fullchain\.pem$/ { print $1 }')"
+if [ "$count" -eq 0 ] && [ "$(printf '%s' "$previous" | grep -c . || true)" -eq 1 ]; then
+  cli update Certificate "$previous" --json "$body" >/dev/null || fail "updating Certificate $previous to $CHAIN failed"
+  say "Certificate $previous now reads $CHAIN and $KEY."
+  changed=1
+elif [ "$count" -eq 0 ]; then
   cli create Certificate --json "$body" >/dev/null || fail "creating the file-backed Certificate object failed"
   say "created Certificate object reading $CHAIN and $KEY."
   changed=1

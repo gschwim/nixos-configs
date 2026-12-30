@@ -15,12 +15,10 @@
 #   nixos-rebuild switch --flake .#mail01 \
 #     --target-host finn@172.16.6.105 --sudo
 #
-# HTTPS termination sits on web01 at email2.bitrail.com, which
+# HTTPS termination sits on web01 at email.bitrail.com, which
 # reverse-proxies Bulwark (:3000) and Stalwart HTTP/JMAP/CalDAV/CardDAV
 # (:8080). During the zimbra01 migration, outbound mail and unknown
-# local-domain recipients relay through 172.16.4.105:25. Cutover to
-# email.bitrail.com is a one-line jmapPublicUrl change plus the web01
-# vhost name.
+# local-domain recipients relay through 172.16.4.105:25.
 #
 # Packages:
 #   nixos-25.11 (flake nixpkgs b77b3de): stalwart-mail 0.14.1, elasticsearch
@@ -41,15 +39,13 @@ let
 
   # Public JMAP URL browsers use. web01 terminates HTTPS and proxies to
   # mail01:8080. Browsers talk to Stalwart directly (Bulwark does not
-  # reverse-proxy mailbox traffic). Coexistence hostname is
-  # email2.bitrail.com; at cutover change this one line to
-  # https://email.bitrail.com.
+  # reverse-proxy mailbox traffic).
   jmapPublicUrl = "https://email.bitrail.com";
 
   # TLS certificate for IMAP/SMTP (993, 465, 587, and STARTTLS on 25).
   # NixOS ACME (lego) on mail01 gets a Let's Encrypt certificate with a
   # DNS-01 challenge through Cloudflare, so issuance does not depend on where
-  # the name resolves (email2 and email still point at Zimbra publicly).
+  # the name resolves.
   # Files: /var/lib/acme/${tlsCertName}/{fullchain.pem,key.pem}, group
   # stalwart-mail, key group-readable (0640).
   #
@@ -60,9 +56,8 @@ let
   # Public mail cutover: the same certificate also covers email.bitrail.com
   # (clients and webmail), smtp.bitrail.com (the MX name) and
   # server.bitrail.com (mail01's HELO name; the PTR of 184.183.25.50).
-  tlsCertName = "email2.bitrail.com";
+  tlsCertName = "email.bitrail.com";
   tlsCertExtraNames = [
-    "email.bitrail.com"
     "smtp.bitrail.com"
     "server.bitrail.com"
     "imap.bitrail.com"
