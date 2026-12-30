@@ -132,7 +132,7 @@ let
 
   stalwartApply = pkgs.writeShellApplication {
     name = "mail01-stalwart-apply";
-    runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd ];
+    runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd python3 ];
     text = ''
       PATH=${pkgsUnstable.stalwart-cli}/bin:$PATH
     '' + builtins.readFile ./stalwart-apply.sh;
@@ -269,6 +269,10 @@ in
   environment.etc."stalwart-mail/plan.ndjson".source = everydayPlan;
   environment.etc."stalwart-mail/tls-cert.sh".source = ./stalwart-tls-cert.sh;
   environment.etc."stalwart-mail/bootstrap.ndjson".source = bootstrapPlan;
+  # info@ delivery Sieve script (forwarding to the info-forward list), installed
+  # by mail01-stalwart-apply.
+  environment.etc."stalwart-mail/info-forward.sieve".source = ./info-forward.sieve;
+  environment.etc."stalwart-mail/info-sieve-apply.py".source = ./info-sieve-apply.py;
 
   users.groups.stalwart-mail = { };
   users.users.stalwart-mail = {
