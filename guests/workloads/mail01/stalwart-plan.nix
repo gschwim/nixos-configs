@@ -49,7 +49,10 @@ let
       forms)
     ++ [
       { "if" = "is_local_address(rcpt)"; "then" = "'local'"; }
-      { "if" = "is_local_domain(rcpt_domain)"; "then" = "'zimbra'"; }
+      # Direct send: an address in a local domain that is not a local
+      # account is delivered locally, where it bounces, instead of being
+      # relayed to zimbra01.
+      { "if" = "is_local_domain(rcpt_domain)"; "then" = "'local'"; }
     ];
 
   mkUser = { name, domain, description, aliases ? [ ], sfc ? false, groups ? [ ] }:
@@ -226,7 +229,9 @@ let
       object = "MtaOutboundStrategy";
       value.route = {
         match = lib.listToAttrs (lib.imap0 (i: r: lib.nameValuePair (toString i) r) routeRules);
-        "else" = "'zimbra'";
+        # Direct send: deliver to remote domains by MX lookup from mail01
+        # itself, no longer through the zimbra01 relay.
+        "else" = "'mx'";
       };
     }
     {

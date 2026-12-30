@@ -35,7 +35,7 @@ let
   pkgsUnstable = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
 
   # Flip to true at MX cutover to open 25/465/587/993 on every interface.
-  openPublicMailPorts = false;
+  openPublicMailPorts = true;
 
   bulwarkSecret = "/var/lib/bulwark/session-secret";
 
