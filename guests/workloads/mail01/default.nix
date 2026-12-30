@@ -80,14 +80,18 @@ let
       hash = "sha256-OuWdj6ZmPDZ9GMgx21x9VDKTr1+a7UOD60j/cm1aj2o=";
     };
     nativeBuildInputs = [
-      pkgsUnstable.autoPatchelfHook
       pkgsUnstable.makeWrapper
     ];
     buildInputs = [
-      pkgsUnstable.stdenv.cc.cc.lib
       pkgsUnstable.nodejs_24
     ];
     dontBuild = true;
+    # Do not run autoPatchelf on this tarball. Its only dynamic ELF files are
+    # sharp's prebuilt libvips and addon, which already find libstdc++ through
+    # the Node process. patchelf 0.15 moves libvips' .init/.plt to the end of
+    # the file but leaves DT_INIT at 0x25c, so the first request that loads
+    # sharp (e.g. /api/pwa-icon/180) jumped into the ELF header and killed
+    # Bulwark with SIGSEGV. The bundled esbuild is static and needs no patching.
     # The official standalone tarball is the supported Node deployment
     # (docs.bulwarkmail.org/deployment/manual). A from-source Next.js 16
     # build needs a 4 GiB heap, Node 22.23.4+/24.22.1+/26.15.1+, and a
@@ -99,8 +103,7 @@ let
       mkdir -p $out/lib/bulwark $out/bin
       # fetchurl unpacks the tarball with source root bulwark-standalone/.
       cp -a . $out/lib/bulwark/
-      # The tarball ships both glibc and musl sharp builds. Drop musl so
-      # autoPatchelf does not fail looking for libc.musl on NixOS.
+      # The tarball ships both glibc and musl sharp builds; only glibc is used.
       rm -rf $out/lib/bulwark/node_modules/@img/sharp-linuxmusl-x64
       rm -rf $out/lib/bulwark/node_modules/@img/sharp-libvips-linuxmusl-x64
       makeWrapper ${pkgsUnstable.nodejs_24}/bin/node $out/bin/bulwark \
