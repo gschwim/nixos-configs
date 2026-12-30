@@ -309,7 +309,8 @@ in
       useTempPath  = false;
     };
 
-    virtualHosts = {
+    virtualHosts =
+    let sites = {
       # Catch-all: unknown names get nothing. :443 refuses the TLS handshake
       # (no cert needed); :80 closes the connection. (fw02: 404 + self-signed.)
       "_" = {
@@ -555,24 +556,9 @@ in
         '';
       };
 
-      # Zimbra webmail (cloud104). fw02's :80 server only 301s to https, so
-      # only the :443 proxy is mirrored. Upstream cert not verified (nginx default).
-      "email.bitrail.com" = tls // {
-        extraConfig = ''
-          client_max_body_size 25M;
-        '';
-        locations."/".extraConfig = ''
-          proxy_pass              https://172.16.4.105:443/;
-          proxy_set_header        Host            $host;
-          proxy_set_header        X-Real-IP       $remote_addr;
-          proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_max_temp_file_size        0;
-        '';
-      };
-
-      # Coexistence hostname for Stalwart + Bulwark on mail01 (dmz106).
-      # email.bitrail.com stays on Zimbra until cutover. Same TLS/ACME
-      # HTTP-01 conventions as the other vhosts (`tls`).
+      # Stalwart + Bulwark on mail01 (dmz106), served on both
+      # email2.bitrail.com and email.bitrail.com (formerly Zimbra webmail).
+      # Each name keeps its own ACME HTTP-01 certificate (`tls`).
       #
       # Path split (same public origin, two upstreams):
       #   Stalwart :8080 — JMAP, DAV, listed /.well-known discovery, OAuth
@@ -650,6 +636,10 @@ in
       };
 
       # Home Assistant (hass.bitrail.com) is defined in web01-hass-proxy.nix.
+    };
+    in sites // {
+      # Identical routing, restrictions and TLS settings; separate ACME cert.
+      "email.bitrail.com" = sites."email2.bitrail.com";
     };
   };
 }
