@@ -117,7 +117,7 @@ let
     add_header X-XSS-Protection "1; mode=block";
   '';
 
-  # email2.bitrail.com → mail01. recommendedProxySettings is off, so every
+  # email.bitrail.com → mail01. recommendedProxySettings is off, so every
   # proxied location repeats Host / X-Real-IP / X-Forwarded-*.
   mail01Proxy = upstream: ''
     proxy_pass              ${upstream};
@@ -157,7 +157,7 @@ let
   # previous Bulwark route.
   stalwartAdminSupport = ''
     error_page 418 = @stalwart_admin;
-    if ($email2_admin_lan) {
+    if ($email_admin_lan) {
       return 418;
     }
   '' + mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
@@ -246,13 +246,13 @@ in
     appendHttpConfig = ''
       gzip on;
 
-      # Stalwart admin portal on email2.bitrail.com.
-      geo $email2_admin_lan {
+      # Stalwart admin portal on email.bitrail.com.
+      geo $email_admin_lan {
           default        0;
           172.16.1.0/24  1;
       }
       # Only Stalwart's own OAuth authorization request leaves Bulwark's /login.
-      map "$arg_response_type:$arg_client_id" $email2_stalwart_login {
+      map "$arg_response_type:$arg_client_id" $email_stalwart_login {
           default           0;
           "code:lan-webui"  1;
       }
@@ -566,9 +566,9 @@ in
         '';
       };
 
-      # Stalwart + Bulwark on mail01 (dmz106), served on both
-      # email2.bitrail.com and email.bitrail.com (formerly Zimbra webmail).
-      # Each name keeps its own ACME HTTP-01 certificate (`tls`).
+      # Stalwart + Bulwark on mail01 (dmz106), served on
+      # email.bitrail.com (formerly Zimbra webmail).
+      # This name keeps its own ACME HTTP-01 certificate (`tls`).
       #
       # Path split (same public origin, two upstreams):
       #   Stalwart :8080 — JMAP, DAV, listed /.well-known discovery, OAuth
@@ -586,7 +586,7 @@ in
       # stay on Bulwark. Other /api paths stay on Bulwark.
       # /.well-known/acme-challenge/ stays on NixOS ACME (not sent to
       # Stalwart). 55M body cap matches Zimbra's 50 MiB message limit.
-      "email2.bitrail.com" = tls // {
+      "email.bitrail.com" = tls // {
         extraConfig = ''
           client_max_body_size 55M;
         '';
@@ -600,7 +600,7 @@ in
 
           "= /login".extraConfig = ''
             error_page 418 = @stalwart_admin;
-            if ($email2_stalwart_login) {
+            if ($email_stalwart_login) {
               return 418;
             }
           '' + mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
@@ -681,9 +681,6 @@ in
 
       # Home Assistant (hass.bitrail.com) is defined in web01-hass-proxy.nix.
     };
-    in sites // {
-      # Identical routing, restrictions and TLS settings; separate ACME cert.
-      "email.bitrail.com" = sites."email2.bitrail.com";
-    };
+    in sites;
   };
 }
