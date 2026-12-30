@@ -34,7 +34,37 @@ let
     runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.python3 tools ];
     text = builtins.readFile ./zeppbridge-sync.sh;
   };
+  zeppCompress = pkgs.writeScript "zepp-compress" ''
+    #!${pkgs.python3.interpreter}
+    ${builtins.readFile ./zepp-compress.py}
+  '';
 in {
+  # Compress historical health exports without losing any content.
+  systemd.services.zepp-compress = {
+    description = "Compress older Zepp exports, keeping the newest day uncompressed";
+    after = [ "zeppbridge-sync.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "zepp";
+      Group = "zepp";
+      ExecStart = zeppCompress;
+      Environment = [ "ZEPPBRIDGE_EXPORT_ROOT=/srv/sync/health/zepp" ];
+      Nice = 10;
+      PrivateTmp = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ReadWritePaths = [ "/srv/sync/health/zepp" ];
+      NoNewPrivileges = true;
+    };
+  };
+  systemd.timers.zepp-compress = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*-*-* *:15:00";
+      Persistent = true;
+    };
+  };
+
   users.groups.health = { };
   users.groups.zepp = { };
   users.users.zepp = {

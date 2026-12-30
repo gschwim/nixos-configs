@@ -71,3 +71,9 @@ the public Zimbra cert only. Seeded by hand, never committed:
 
 Tailscale flags that are not set here stay at the defaults the box already
 runs: no exit node, no advertised routes, `RouteAll=false`, `RunSSH=false`.
+
+## Snapshot deduplication and older Zepp exports
+
+The hourly box-snapshot job hardlinks identical files within snapshots and, separately, within Syncthing historical .stversions directories. It never hardlinks snapshots to the live replica. When identical snapshot files had different modification times, each snapshot records the originals in .box-dedupe-mtimes.json. After copying a snapshot elsewhere, run: python3 guests/workloads/grokhq01/box-snapshot-dedupe.py restore-mtimes SNAPSHOT RESTORED_COPY
+
+zepp-compress.service compresses older Zepp JSON and CSV exports to verified .gz files and keeps the newest day uncompressed.
