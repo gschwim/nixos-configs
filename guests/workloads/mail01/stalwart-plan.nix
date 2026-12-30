@@ -207,6 +207,47 @@ let
     }
   ];
 
+  # pepper@ also receives pepper@7e7.co and pepper@scottsdaleflyingclub.org.
+  # Keep the existing pepper.mira alias. Sub-addressing on each domain still
+  # delivers pepper+<anything>@ and pepper-<anything>@ to pepper@.
+  # App passwords are not declared here.
+  pepperAddressPlan = [
+    {
+      "@type" = "upsert";
+      object = "Account";
+      matchOn = [ "name" "domainId" ];
+      value.pepper = {
+        "@type" = "User";
+        name = "pepper";
+        domainId = "#bitrail.com";
+        # Eight bots have separate app passwords on pepper@ (default quota: 5).
+        quotas.maxAppPasswords = 12;
+        # "j" is Pepper's existing membership in the schwim@7e7.co group.
+        # sfc-info shares the info@scottsdaleflyingclub.org mailbox (approved
+        # 2026-12-30). Group mail stays in the group mailbox; it is not copied
+        # to members' own inboxes.
+        memberGroupIds = {
+          "j" = true;
+          "#sfc-info" = true;
+        };
+        # Stalwart accepts a plus address as a sender only when it is an exact
+        # alias, so each bot's pepper+<bot>@ address is declared on all three domains.
+        aliases = lib.listToAttrs (lib.imap0 (i: a: lib.nameValuePair (toString i) a) (
+          [
+            { name = "pepper.mira"; domainId = "#bitrail.com"; }
+            { name = "pepper"; domainId = "#7e7.co"; }
+            { name = "pepper"; domainId = "#scottsdaleflyingclub.org"; }
+          ]
+          ++ lib.concatMap (bot: map (domain: {
+            name = "pepper+${bot}";
+            domainId = "#${domain}";
+          }) [ "bitrail.com" "7e7.co" "scottsdaleflyingclub.org" ])
+            [ "finn" "avi" "mira" "doc" "sparks" "homer" "tracy" "design" ]
+        ));
+      };
+    }
+  ];
+
   # DKIM: Stalwart generated keys for each local domain on 2026-12-28
   # (dkimManagement Automatic, selectors v1-rsa-20261228 and
   # v1-ed25519-20261228). The private keys stay in Stalwart's database and are
@@ -263,4 +304,4 @@ let
 in
 assert lib.assertMsg (lib.all (a: builtins.match "[a-z0-9._]+@[a-z0-9.-]+" a != null) addresses)
   "zimbra-recipients.json must contain lowercase email addresses";
-basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ routingAndRecipientPlan ++ dkimPlan)
+basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ pepperAddressPlan ++ routingAndRecipientPlan ++ dkimPlan)
