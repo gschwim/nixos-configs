@@ -75,6 +75,16 @@ let
     sslCertificate    = "/var/lib/web01-certs/${name}/fullchain.pem";
     sslCertificateKey = "/var/lib/web01-certs/${name}/key.pem";
   };
+  # MTA-STS policy file (RFC 8461 section 3.2: CRLF-separated key/value lines).
+  mtaStsPolicy = mx: pkgs.writeText "mta-sts.txt" (
+    lib.concatMapStrings (l: l + "\r\n") [
+      "version: STSv1"
+      "mode: testing"
+      "mx: ${mx}"
+      "max_age: 86400"
+    ]
+  );
+
   acme = { enableACME = true; };
 
   # Common to every public vhost: HTTPS only (http → 301, except the ACME
@@ -633,6 +643,40 @@ in
 
           "/".extraConfig = mail01Proxy "http://172.16.6.105:3000" + mail01Stream;
         };
+      };
+
+      # MTA-STS policies (RFC 8461) for the mail domains delivered by mail01.
+      # Senders fetch https://mta-sts.<domain>/.well-known/mta-sts.txt over
+      # HTTPS with a certificate valid for that name; each name gets its own
+      # ACME HTTP-01 certificate (tls), so DNS for mta-sts.<domain> must
+      # point at web01 (cloud50.bitrail.com, DNS only). Only the policy path
+      # answers; anything else on these names is 404. Policies start in
+      # testing mode: senders report failures (TLS-RPT) but still deliver.
+      # To enforce, change mode to enforce below and raise the _mta-sts TXT id.
+      # Policy files are served as static files so the lines carry CRLF and no
+      # indentation (an inline nginx return keeps the config indentation).
+      "mta-sts.bitrail.com" = tls // {
+        locations."= /.well-known/mta-sts.txt" = {
+          alias = "${mtaStsPolicy "smtp.bitrail.com"}";
+          extraConfig = "default_type text/plain;";
+        };
+        locations."/".return = "404";
+      };
+
+      "mta-sts.7e7.co" = tls // {
+        locations."= /.well-known/mta-sts.txt" = {
+          alias = "${mtaStsPolicy "smtp.bitrail.com"}";
+          extraConfig = "default_type text/plain;";
+        };
+        locations."/".return = "404";
+      };
+
+      "mta-sts.scottsdaleflyingclub.org" = tls // {
+        locations."= /.well-known/mta-sts.txt" = {
+          alias = "${mtaStsPolicy "smtp.scottsdaleflyingclub.org"}";
+          extraConfig = "default_type text/plain;";
+        };
+        locations."/".return = "404";
       };
 
       # Home Assistant (hass.bitrail.com) is defined in web01-hass-proxy.nix.
