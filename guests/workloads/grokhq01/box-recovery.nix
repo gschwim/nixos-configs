@@ -24,6 +24,10 @@ let
     "BrowserMetrics*" "Crashpad/" "component_crx_cache/" "extensions_crx_cache/"
   ];
   excludeArgs = lib.concatMapStringsSep " " (p: "--exclude=${lib.escapeShellArg p}") snapExcludes;
+  dedupeScript = pkgs.writeScript "box-snapshot-dedupe" ''
+    #!${pkgs.python3.interpreter}
+    ${builtins.readFile ./box-snapshot-dedupe.py}
+  '';
   snapScript = pkgs.writeShellScript "box-snapshot" ''
     set -eu
     export PATH=${lib.makeBinPath [ pkgs.rsync pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.gawk pkgs.util-linux ]}
@@ -36,13 +40,31 @@ let
     floor(){ # delete oldest snapshots while free < 8 GB, always keeping the newest $MIN_KEEP
       while [ "$(freekb)" -lt "$MIN_FREE_KB" ] && [ "$(snaps | wc -l)" -gt "$MIN_KEEP" ]; do
         o=$(snaps | head -1); echo "box-snapshot: free $(( $(freekb)/1024 )) MB < 8 GB, pruning oldest $o"; rm -rf "''${DST:?}/$o"; done; }
+    dedupe(){
+      install -d -m 0700 /var/lib/box-snapshot-dedupe
+      BOX_DEDUPE_CACHE=/var/lib/box-snapshot-dedupe/snapshots.json ${dedupeScript} snapshots \
+        || echo "box-snapshot: snapshot deduplication failed; continuing" >&2
+      runuser -u syncthing -- ${dedupeScript} versions \
+        || echo "box-snapshot: version deduplication failed; continuing" >&2
+    }
     now=$(date +%Y%m%d-%H%M)
     prev=$(snaps | tail -1 || true); [ -n "$prev" ] && prev="$DST/$prev"
     tmp="$DST/.inprogress-$now"; rm -rf "$DST"/.inprogress-*
     trap 'rm -rf "$tmp"' EXIT   # never leave a half-written snapshot behind (e.g. on ENOSPC)
+    # Reclaim duplicate backup content before considering the free-space floor.
+    dedupe
     floor
+    ignore_existing=
+    if [ -n "$prev" ] && [ -f "$prev/.box-dedupe-mtimes.json" ]; then
+      if ${dedupeScript} preseed "$prev" "$tmp"; then
+        ignore_existing=--ignore-existing
+      else
+        echo "box-snapshot: prelinking failed; taking a normal snapshot" >&2
+        rm -rf "$tmp"
+      fi
+    fi
     rc=0
-    rsync -a --delete --delete-excluded --numeric-ids ''${prev:+--link-dest="$prev"} \
+    rsync -a --delete --delete-excluded --numeric-ids ''${ignore_existing:+"$ignore_existing"} ''${prev:+--link-dest="$prev"} \
       ${excludeArgs} "$SRC/box-replica" "$SRC/box-recovery" "$tmp/" || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 24 ] || exit "$rc"   # 24 = files vanished mid-copy (live replica): fine
     mv "$tmp" "$DST/$now"; trap - EXIT; ln -sfn "$now" "$DST/latest"
@@ -51,6 +73,7 @@ let
               snaps | sort -r | awk '{d=substr($0,1,8); if(!(d in s)){s[d]=1; if(++n<=7) print}}';
               for x in $(snaps | sort -r); do echo "$(date -d "''${x%-*}" +%G%V) $x"; done | awk '{if(!($1 in s)){s[$1]=1; if(++n<=4) print $2}}'; } | sort -u)
     for s in $(snaps); do echo "$keep" | grep -qx "$s" || rm -rf "''${DST:?}/$s"; done
+    dedupe
     floor
     echo "box-snapshot: $now ok; $(snaps | wc -l) snapshots kept; free $(( $(freekb)/1024/1024 )) GB"
   '';

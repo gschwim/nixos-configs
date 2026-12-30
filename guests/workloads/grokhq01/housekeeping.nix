@@ -11,9 +11,27 @@
 #   preStart now adopts a staged, newer AppImage before launch (previous copy kept as
 #   Grok_Bot.AppImage.prev). Never blocks startup. Per Greg ("update the app first").
 { pkgs, ... }: {
-  nix.gc = { automatic = true; dates = "weekly"; options = "--delete-older-than 14d"; };
+  nix.gc = { automatic = true; dates = "daily"; options = "--delete-older-than 7d"; };
+  nix.optimise.automatic = true;
   nix.settings.auto-optimise-store = true;
   services.journald.extraConfig = "SystemMaxUse=500M";
+
+  # Age out only rebuildable compiler caches.
+  systemd.tmpfiles.rules = [
+    "e /home/pepper/.cache/go-build - - - 7d"
+    "e /home/ferb/.cache/pip - - - 14d"
+  ];
+
+  # Remove only old Docker build cache; leave containers, images and volumes alone.
+  systemd.services.docker-build-cache-prune = {
+    description = "Prune old Docker build cache";
+    after = [ "docker.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.docker}/bin/docker builder prune --force --filter until=168h";
+    };
+    startAt = "weekly";
+  };
 
   systemd.services.grokbot-sand-update-cleanup = {
     description = "Delete leftover Grok Bot .sand-update-* dirs and stale appimage-run unpack dirs older than 24h, keeping the newest";
