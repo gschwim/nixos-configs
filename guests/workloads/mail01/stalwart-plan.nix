@@ -4,6 +4,7 @@ let
   zimbra = builtins.fromJSON (builtins.readFile ./zimbra-recipients.json);
   addresses = lib.concatLists (lib.mapAttrsToList (mailbox: aliases: [ mailbox ] ++ aliases) zimbra);
   scriptName = "mail01-reject-unknown-recipient";
+  infoForwardList = "info-forward@scottsdaleflyingclub.org";
   localPart = "email_part(rcpt, 'local')";
   hasDash = "contains(${localPart}, '-')";
   hasPlus = "contains(${localPart}, '+')";
@@ -32,6 +33,10 @@ let
     ++ lib.optionals (addresses != [ ]) (map
       (f: allow "${trusted} && ${f.when} && is_intersect(${f.address}, ${zimbraList})")
       forms)
+    # The info@ forwarding list is only reached by info@'s own Sieve redirect,
+    # which is queued internally and never passes the RCPT TO stage. Nobody may
+    # post to it over SMTP, trusted senders included.
+    ++ [ { "if" = "is_local_domain(rcpt_domain) && is_intersect(rcpt, ['${infoForwardList}'])"; "then" = "'${scriptName}'"; } ]
     ++ map (f:
       allow (if addresses != [ ]
         then "${f.when} && is_local_address(${f.address}) && !is_intersect(${f.address}, ${zimbraList})"
@@ -157,6 +162,45 @@ let
     }
   ];
 
+  # info@ forwarding list: exactly the three outside recipients Greg chose.
+  # schwim@zxerex.com (a Zimbra forward) is deliberately not included.
+  mailingListPlan = [
+    {
+      "@type" = "upsert";
+      object = "MailingList";
+      matchOn = [ "name" "domainId" ];
+      value."sfc-info-forward" = {
+        name = "info-forward";
+        domainId = "#scottsdaleflyingclub.org";
+        description = "info@ outside forwards (reached only by info@'s Sieve redirect)";
+        recipients = {
+          "John@activeselfprotection.com" = true;
+          "theodoredryden@gmail.com" = true;
+          "gschwim@gmail.com" = true;
+        };
+      };
+    }
+  ];
+
+  # Greg reads info@ through the shared group mailbox; no separate Inbox copy.
+  # "j" is Greg's existing membership in the schwim@7e7.co group, kept as is.
+  gregMembershipPlan = [
+    {
+      "@type" = "upsert";
+      object = "Account";
+      matchOn = [ "name" "domainId" ];
+      value.schwim = {
+        "@type" = "User";
+        name = "schwim";
+        domainId = "#bitrail.com";
+        memberGroupIds = {
+          "j" = true;
+          "#sfc-info" = true;
+        };
+      };
+    }
+  ];
+
   routingAndRecipientPlan = [
     {
       "@type" = "update";
@@ -192,4 +236,4 @@ let
 in
 assert lib.assertMsg (lib.all (a: builtins.match "[a-z0-9._]+@[a-z0-9.-]+" a != null) addresses)
   "zimbra-recipients.json must contain lowercase email addresses";
-basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ routingAndRecipientPlan)
+basePlan + lib.concatMapStrings (p: builtins.toJSON p + "\n") (principalPlan ++ mailingListPlan ++ gregMembershipPlan ++ routingAndRecipientPlan)
