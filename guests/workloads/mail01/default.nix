@@ -44,7 +44,7 @@ let
   # reverse-proxy mailbox traffic). Coexistence hostname is
   # email2.bitrail.com; at cutover change this one line to
   # https://email.bitrail.com.
-  jmapPublicUrl = "https://email2.bitrail.com";
+  jmapPublicUrl = "https://email.bitrail.com";
 
   # TLS certificate for IMAP/SMTP (993, 465, 587, and STARTTLS on 25).
   # NixOS ACME (lego) on mail01 gets a Let's Encrypt certificate with a
@@ -57,10 +57,15 @@ let
   # is the agenix secret secrets/mail01-cloudflare-dns-api-token.age. Until
   # that file is committed, ACME stays off and nothing else changes.
   #
-  # Cutover to email.bitrail.com: add "email.bitrail.com" to
-  # tlsCertExtraNames (one certificate then covers both names) and rebuild.
+  # Public mail cutover: the same certificate also covers email.bitrail.com
+  # (clients and webmail), smtp.bitrail.com (the MX name) and
+  # server.bitrail.com (mail01's HELO name; the PTR of 184.183.25.50).
   tlsCertName = "email2.bitrail.com";
-  tlsCertExtraNames = [ ];
+  tlsCertExtraNames = [
+    "email.bitrail.com"
+    "smtp.bitrail.com"
+    "server.bitrail.com"
+  ];
   cloudflareTokenSecret = ../../../secrets/mail01-cloudflare-dns-api-token.age;
   tlsAcmeEnabled = builtins.pathExists cloudflareTokenSecret;
 
@@ -132,7 +137,7 @@ let
 
   stalwartApply = pkgs.writeShellApplication {
     name = "mail01-stalwart-apply";
-    runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd ];
+    runtimeInputs = with pkgs; [ curl coreutils jq openssl systemd python3 ];
     text = ''
       PATH=${pkgsUnstable.stalwart-cli}/bin:$PATH
     '' + builtins.readFile ./stalwart-apply.sh;
@@ -269,6 +274,10 @@ in
   environment.etc."stalwart-mail/plan.ndjson".source = everydayPlan;
   environment.etc."stalwart-mail/tls-cert.sh".source = ./stalwart-tls-cert.sh;
   environment.etc."stalwart-mail/bootstrap.ndjson".source = bootstrapPlan;
+  # info@ delivery Sieve script (forwarding to the info-forward list), installed
+  # by mail01-stalwart-apply.
+  environment.etc."stalwart-mail/info-forward.sieve".source = ./info-forward.sieve;
+  environment.etc."stalwart-mail/info-sieve-apply.py".source = ./info-sieve-apply.py;
 
   users.groups.stalwart-mail = { };
   users.users.stalwart-mail = {

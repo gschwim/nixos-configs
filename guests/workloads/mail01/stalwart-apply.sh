@@ -38,3 +38,7 @@ echo "stalwart-apply: local Domains upserted with allowRelaying and custom sub-a
 
 # Point Stalwart at the Let's Encrypt certificate from NixOS ACME, if issued.
 bash "${STALWART_TLS_CERT_SCRIPT:-/etc/stalwart-mail/tls-cert.sh}"
+
+# Install info@'s delivery Sieve script on the info@ group (declared in
+# info-forward.sieve). Idempotent.
+INFO_SIEVE_FILE="${INFO_SIEVE_FILE:-/etc/stalwart-mail/info-forward.sieve}"   python3 "${INFO_SIEVE_APPLY:-/etc/stalwart-mail/info-sieve-apply.py}"
