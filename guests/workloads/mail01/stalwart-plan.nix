@@ -220,11 +220,22 @@ let
         "@type" = "User";
         name = "pepper";
         domainId = "#bitrail.com";
-        aliases = {
-          "0" = { name = "pepper.mira"; domainId = "#bitrail.com"; };
-          "1" = { name = "pepper"; domainId = "#7e7.co"; };
-          "2" = { name = "pepper"; domainId = "#scottsdaleflyingclub.org"; };
-        };
+        # Eight bots have separate app passwords on pepper@ (default quota: 5).
+        quotas.maxAppPasswords = 12;
+        # Stalwart accepts a plus address as a sender only when it is an exact
+        # alias, so each bot's pepper+<bot>@ address is declared on all three domains.
+        aliases = lib.listToAttrs (lib.imap0 (i: a: lib.nameValuePair (toString i) a) (
+          [
+            { name = "pepper.mira"; domainId = "#bitrail.com"; }
+            { name = "pepper"; domainId = "#7e7.co"; }
+            { name = "pepper"; domainId = "#scottsdaleflyingclub.org"; }
+          ]
+          ++ lib.concatMap (bot: map (domain: {
+            name = "pepper+${bot}";
+            domainId = "#${domain}";
+          }) [ "bitrail.com" "7e7.co" "scottsdaleflyingclub.org" ])
+            [ "finn" "avi" "mira" "doc" "sparks" "homer" "tracy" "design" ]
+        ));
       };
     }
   ];
