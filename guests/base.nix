@@ -12,7 +12,7 @@
 # from nixpkgs' virtualisation/incus-virtual-machine.nix, wired in by
 # lib/mkGuest.nix. This file carries only the cattle-specific bits.
 
-{ lib, ... }:
+{ config, lib, pkgs, ... }:
 {
   # schwim user (lib/users.nix catalog via ../modules/users.nix; admin SSH keys
   # from lib/admin-keys.nix) + fleet tooling, INCLUDING
@@ -78,6 +78,8 @@
     # every client's known_hosts and, for guests that decrypt agenix secrets
     # with their host key, agenix. Keep the keys a guest already has.
     settings.ssh_deletekeys = false;
+    # NixOS sshd-keygen is the only owner of guest SSH host keys.
+    settings.ssh_genkeytypes = [ ];
   };
 
   # networkd owns the interfaces (cloud-init writes networkd units). Disable
@@ -88,6 +90,44 @@
 
   # (virtualisation.incus.agent.enable is already mkDefault true in nixpkgs'
   # incus-virtual-machine.nix — no need to set it here.)
+
+  # Cloud-init's SSH module runs in cloud-config, after sshd starts, so check
+  # only after the final cloud-init stage as well.
+  systemd.services.ssh-hostkey-check = {
+    description = "Verify served SSH host keys match the keys on disk";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "sshd.service" "cloud-config.service" "cloud-final.service" ];
+    after = [ "sshd.service" "cloud-config.service" "cloud-final.service" ];
+    onFailure = [ "ssh-hostkey-check-failure.service" ];
+    path = [
+      config.services.openssh.package
+      pkgs.gawk
+      pkgs.coreutils
+      pkgs.hostname
+      pkgs.systemd
+    ];
+    script = builtins.readFile ./ssh-hostkey-check.sh;
+    serviceConfig = {
+      Type = "oneshot";
+      TimeoutStartSec = "90s";
+      StandardOutput = "journal";
+      StandardError = "journal";
+    };
+  };
+
+  systemd.services.ssh-hostkey-check-failure = {
+    description = "Log SSH host key verification failure";
+    path = [ pkgs.systemd pkgs.hostname ];
+    script = ''
+      echo "ERROR: SSH host key verification failed on $(hostname). The SSH keys served by sshd may not match /etc/ssh. See: journalctl -b -u ssh-hostkey-check.service" \
+        | systemd-cat -p err -t ssh-hostkey-check
+    '';
+    serviceConfig = {
+      Type = "oneshot";
+      StandardOutput = "journal";
+      StandardError = "journal";
+    };
+  };
 
   system.stateVersion = "25.11";
 }
