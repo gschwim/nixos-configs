@@ -95,13 +95,17 @@ in {
       label = "box-home (replica of grokbot-box /home/box)"; path = "/srv/sync/box-replica/home"; type = "receiveonly";
       devices = [ "grokbot-box-20261017" ]; ignorePerms = false; fsWatcherEnabled = true; fsWatcherDelayS = 1;
       order = "newestFirst";   # newest writes land first (lowest RPO while a backlog drains)
-      versioning = replicaVersioning;
+      # 2026-12-30 IT+Finn (Greg: discuss and decide backup size): no Syncthing versioning here.
+      # The hourly /srv/box-snapshots copies of /srv/sync/box-replica are the rollback.
+      versioning = null;
     };
     folders."box-workspace" = {
       label = "box-workspace (replica of grokbot-box /workspace)"; path = "/srv/sync/box-replica/workspace"; type = "receiveonly";
       devices = [ "grokbot-box-20261017" ]; ignorePerms = false; fsWatcherEnabled = true; fsWatcherDelayS = 1;
       order = "newestFirst";   # newest writes land first (lowest RPO while a backlog drains)
-      versioning = replicaVersioning;
+      # 2026-12-30 IT+Finn (Greg: discuss and decide backup size): no Syncthing versioning here.
+      # The hourly /srv/box-snapshots copies of /srv/sync/box-replica are the rollback.
+      versioning = null;
     };
   };
   # Kit dir is 2750 syncthing:boxrecovery so finn and it can read the SoT kit.
