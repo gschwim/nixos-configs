@@ -22,6 +22,11 @@ in
 {
   imports = [ inputs.agenix.nixosModules.default ];
 
+  # web01 and grokhq01 have no bootstrap age key; like mail01, they decrypt
+  # with their own SSH host key.
+  age.identityPaths = lib.mkIf (haveKey && builtins.elem hostName [ "web01" "grokhq01" ])
+    (lib.mkDefault [ "/etc/ssh/ssh_host_ed25519_key" ]);
+
   age.secrets.github-deploy = lib.mkIf haveKey {
     file  = keyFile;
     path  = "/run/agenix/github-deploy";

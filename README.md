@@ -587,6 +587,12 @@ public. Once it is private, either rebuild with the flake URL above, or point
 the checkout's `origin` at `git@github.com:gschwim/nixos-configs.git` and pull
 as root (`sudo git pull`), which uses the same deploy key.
 
+Note for non-root checkouts: the deploy key is readable only by root. Once the
+repo is private, schwim's existing checkout on web01, mail01 and grokhq01
+(`/home/schwim/src/nixos-configs`) can no longer pull over https. Use
+`sudo git` over SSH after switching that checkout's `origin` to
+`git@github.com:gschwim/nixos-configs.git`, or rebuild with `sudo nixos-rebuild switch --flake git+ssh://git@github.com/gschwim/nixos-configs#<hostname>`.
+
 ## Editing secrets
 
 Full recipe (first-time setup, gotchas) lives at the top of [secrets/secrets.nix](secrets/secrets.nix). Common case:

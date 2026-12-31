@@ -127,6 +127,10 @@ let
   # identity is its own SSH host key, /etc/ssh/ssh_host_ed25519_key (root
   # 0600), which agenix accepts as an ssh-ed25519 recipient directly.
   mail01 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBgDyLXHz6KE70BHvISI+6OCjOR8cXAHEuPQZCMoo1+s";
+  # web01 and grokhq01 (Incus guests on iris) likewise decrypt with their own
+  # SSH host keys, /etc/ssh/ssh_host_ed25519_key.
+  web01 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOl4FHcKKXehxVt0H3QF8dh7VzqGhmTc3rEfj8UQxmIF";
+  grokhq01 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGCGXUyg/quGvroclafztlS8ILviziHGpELNimlob4Fh";
   allAccess  = realKeys [ blushda pleiades ];
 
   # Per-secret access lists. Each is the COMPLETE recipient set for that
@@ -158,6 +162,8 @@ let
   pleiadesDeployAccess = allAccess;
   studioDeployAccess   = allAccess ++ realKeys [ studio ];
   mail01DeployAccess   = allAccess ++ realKeys [ mail01 ];
+  web01DeployAccess    = allAccess ++ realKeys [ web01 ];
+  grokhq01DeployAccess = allAccess ++ realKeys [ grokhq01 ];
 in {
   "wifi-secrets.age".publicKeys = wifiAccess;
 
@@ -189,4 +195,6 @@ in {
   "github-deploy-pleiades.age".publicKeys = pleiadesDeployAccess;
   "github-deploy-studio.age".publicKeys   = studioDeployAccess;
   "github-deploy-mail01.age".publicKeys   = mail01DeployAccess;
+  "github-deploy-web01.age".publicKeys    = web01DeployAccess;
+  "github-deploy-grokhq01.age".publicKeys = grokhq01DeployAccess;
 }
