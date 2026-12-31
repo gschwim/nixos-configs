@@ -83,6 +83,11 @@
       iris.gpuPassthrough = false;
     };
 
+    # IT deployment access, using the existing it key in lib/users.nix.
+    my.users.extra = [ "it" ];
+    users.users.it.extraGroups = [ "wheel" ];
+    nix.settings.trusted-users = [ "root" "@wheel" ];
+
     system.stateVersion = "25.11";
   };
 }

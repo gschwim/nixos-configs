@@ -33,7 +33,7 @@
 #     cd ~finn/web01-staging/www
 #     rsync -a --delete --rsync-path="sudo rsync" --chown=root:root \
 #       --chmod=D755,F644 -e "$SSH" sundries adventure_game allsky \
-#       finn@172.16.0.240:/var/www/
+#       finn@172.16.6.240:/var/www/
 #
 #   alyssadowdell.com is NOT rsynced: it's built from gschwim/allys-website
 #   (flake input `allys-website`, see flake.nix) and served from the store.
@@ -44,7 +44,7 @@
 # wheel is a nix trusted-user below, so the closure copy is accepted):
 #   NIX_SSHOPTS="-i ~/.ssh/web01_deploy -o IdentitiesOnly=yes" \
 #     nixos-rebuild switch --flake .#web01 \
-#     --target-host finn@172.16.0.240 --sudo
+#     --target-host finn@172.16.6.240 --sudo
 #
 # TLS: every vhost uses NixOS ACME (HTTP-01 via the webroot nginx serves on
 # :80) with forceSSL (http → 301 https, as fw02 does). Until the router
@@ -204,7 +204,7 @@ in
   # fw02's zone; sundries /files/ listings use autoindex_localtime.
   time.timeZone = "America/Phoenix";
 
-  # Let wheel (schwim, finn) push store paths for `nixos-rebuild
+  # Let wheel (schwim, finn, it) push store paths for `nixos-rebuild
   # --target-host`. Wheel already has passwordless sudo, so this grants
   # nothing new.
   nix.settings.trusted-users = [ "root" "@wheel" ];
@@ -212,9 +212,10 @@ in
   # No Docker on this breed (default-on for guests via guests/base.nix).
   my.services.docker.enable = false;
 
-  # Accounts: admins (schwim) + Finn (sudo, via the catalog) + Ferb (no sudo).
+  # Accounts: admins (schwim) + Finn (sudo, via the catalog) + IT (sudo) + Ferb (no sudo).
   my.users.sets  = [ "admins" ];
-  my.users.extra = [ "finn" "ferb" ];
+  my.users.extra = [ "finn" "ferb" "it" ];
+  users.users.it.extraGroups = [ "wheel" ];
 
   # Inbound: 80/443 only. SSH (22) is opened by the base sshd.
   networking.firewall.allowedTCPPorts = [ 80 443 ];
