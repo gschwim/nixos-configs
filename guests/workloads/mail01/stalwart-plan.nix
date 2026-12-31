@@ -237,6 +237,11 @@ let
             { name = "pepper.mira"; domainId = "#bitrail.com"; }
             { name = "pepper"; domainId = "#7e7.co"; }
             { name = "pepper"; domainId = "#scottsdaleflyingclub.org"; }
+            # Authelia on web01 sends as authelia@bitrail.com through an
+            # "authelia-mail" app password on pepper@ (approved by Pepper
+            # 2026-12-30). Stalwart only accepts a From address that is the
+            # account or an exact alias.
+            { name = "authelia"; domainId = "#bitrail.com"; }
           ]
           ++ lib.concatMap (bot: map (domain: {
             name = "pepper+${bot}";
