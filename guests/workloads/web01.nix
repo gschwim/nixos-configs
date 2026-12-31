@@ -13,17 +13,18 @@
 # zul.zxerex.com, zxerex.com.
 #
 # Network identity is NOT set here. Like every guest, hostname and the static
-# address come from incus/cloud-init at launch (guests/base.nix). web01 is
-# launched on infra100 at 172.16.0.240:
+# address come from incus/cloud-init at launch (guests/base.nix). web01 runs
+# on iris in dmz106 at 172.16.6.240 (moved in place from infra100
+# 172.16.0.240 on 2026-12-30; gateway and DNS 172.16.6.254):
 #
 #   incus-guest build --config web01          # → alias nixos-web01
-#   incus-launch web01 nixos-web01 --vm infra100:172.16.0.240 -- \
+#   incus-launch web01 nixos-web01 --vm dmz106:172.16.6.240 -- \
 #     -p default -p cpu-4 -p mem-4GB -p storage-40GB \
 #     -c security.secureboot=false
 #
-# (`-p default` supplies the eth0 that incus-launch re-points at infra100;
-# storage-40GB then resizes the root disk. Gateway 172.16.0.254 and DNS
-# 172.16.1.253 come from the NET_* table in scripts/incus-launch.sh.)
+# (`-p default` supplies the eth0 that incus-launch re-points at dmz106;
+# storage-40GB then resizes the root disk. Gateway and DNS 172.16.6.254
+# come from the NET_* table in scripts/incus-launch.sh.)
 #
 # Content: sundries, adventure_game, allsky live under /var/www/<dir>, NOT in
 # the store and NOT in this repo. After launch, push them from the staged fw02 copy on grokhq01
@@ -33,7 +34,7 @@
 #     cd ~finn/web01-staging/www
 #     rsync -a --delete --rsync-path="sudo rsync" --chown=root:root \
 #       --chmod=D755,F644 -e "$SSH" sundries adventure_game allsky \
-#       finn@172.16.0.240:/var/www/
+#       finn@172.16.6.240:/var/www/
 #
 #   alyssadowdell.com is NOT rsynced: it's built from gschwim/allys-website
 #   (flake input `allys-website`, see flake.nix) and served from the store.
@@ -44,7 +45,7 @@
 # wheel is a nix trusted-user below, so the closure copy is accepted):
 #   NIX_SSHOPTS="-i ~/.ssh/web01_deploy -o IdentitiesOnly=yes" \
 #     nixos-rebuild switch --flake .#web01 \
-#     --target-host finn@172.16.0.240 --sudo
+#     --target-host finn@172.16.6.240 --sudo
 #
 # TLS: every vhost uses NixOS ACME (HTTP-01 via the webroot nginx serves on
 # :80) with forceSSL (http → 301 https, as fw02 does). Until the router
