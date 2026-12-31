@@ -163,7 +163,7 @@ From grokhq01, copy the merged configuration into a new directory in mail01:
 
 ```sh
 T=$(mktemp -d /tmp/mail01-deploy.XXXXXX)
-git clone --depth 1 --branch master https://github.com/gschwim/nixos-configs.git "$T/repo"
+git clone --depth 1 --branch master git+ssh://git@github.com/gschwim/nixos-configs "$T/repo"
 G=$(incus exec pleiades:mail01 -- mktemp -d /tmp/mail01-deploy.XXXXXX)
 git -C "$T/repo" archive HEAD | incus exec pleiades:mail01 -- tar -x -C "$G"
 rm -rf "$T"

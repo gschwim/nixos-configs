@@ -1,5 +1,11 @@
 { pkgs, ... }:
 {
+  imports = [
+    # Per-host read-only GitHub deploy key for pulling this repo over SSH
+    # once it is private. No-op on hosts without secrets/github-deploy-<host>.age.
+    ../system/github-deploy-key.nix
+  ];
+
   nix.extraOptions = ''
     experimental-features = nix-command flakes
   '';

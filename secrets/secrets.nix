@@ -148,6 +148,16 @@ let
   # Stalwart API key for mail01-stalwart-apply: allAccess (blushda, pleiades)
   # plus mail01, the only guest that consumes it.
   mail01ApplyAccess = allAccess ++ realKeys [ mail01 ];
+
+  # Read-only GitHub deploy keys (one per host) so each host can pull
+  # gschwim/nixos-configs over SSH once the repo is private. Each file is the
+  # host's own deploy private key: allAccess (blushda, pleiades) plus the one
+  # host that uses it. modules/system/github-deploy-key.nix decrypts it to
+  # /run/agenix/github-deploy (root 0400).
+  irisDeployAccess     = allAccess ++ realKeys [ iris ];
+  pleiadesDeployAccess = allAccess;
+  studioDeployAccess   = allAccess ++ realKeys [ studio ];
+  mail01DeployAccess   = allAccess ++ realKeys [ mail01 ];
 in {
   "wifi-secrets.age".publicKeys = wifiAccess;
 
@@ -174,4 +184,9 @@ in {
   "host-keys/pleiades_ssh_host_ed25519_key.age".publicKeys = pleiadesOnly;
   "host-keys/iris_ssh_host_ed25519_key.age".publicKeys     = irisOnly;
   "host-keys/studio_ssh_host_ed25519_key.age".publicKeys   = studioOnly;
+
+  "github-deploy-iris.age".publicKeys     = irisDeployAccess;
+  "github-deploy-pleiades.age".publicKeys = pleiadesDeployAccess;
+  "github-deploy-studio.age".publicKeys   = studioDeployAccess;
+  "github-deploy-mail01.age".publicKeys   = mail01DeployAccess;
 }

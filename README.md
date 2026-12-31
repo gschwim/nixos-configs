@@ -570,6 +570,23 @@ git pull
 sudo nixos-rebuild switch --flake .#<hostname>
 ```
 
+### Pulling when the repo is private
+
+Each host with `secrets/github-deploy-<hostname>.age` gets its own read-only
+GitHub deploy key, decrypted by agenix to `/run/agenix/github-deploy`
+(root 0400). Root's ssh uses it for `github.com`
+(`modules/system/github-deploy-key.nix`), so root can fetch the flake directly
+without a checkout:
+
+```bash
+sudo nixos-rebuild switch --flake git+ssh://git@github.com/gschwim/nixos-configs#<hostname>
+```
+
+A `git pull` in a checkout cloned over https keeps working while the repo is
+public. Once it is private, either rebuild with the flake URL above, or point
+the checkout's `origin` at `git@github.com:gschwim/nixos-configs.git` and pull
+as root (`sudo git pull`), which uses the same deploy key.
+
 ## Editing secrets
 
 Full recipe (first-time setup, gotchas) lives at the top of [secrets/secrets.nix](secrets/secrets.nix). Common case:
