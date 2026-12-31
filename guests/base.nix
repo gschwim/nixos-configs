@@ -71,6 +71,13 @@
   services.cloud-init = {
     enable         = true;
     network.enable = true;
+    # Incus changes the cloud-init instance-id whenever cloud-init.* config
+    # changes (for example re-addressing a guest onto another network), and
+    # cloud-init then treats the boot as a new instance. By default its ssh
+    # module deletes the SSH host keys and generates new ones, which breaks
+    # every client's known_hosts and, for guests that decrypt agenix secrets
+    # with their host key, agenix. Keep the keys a guest already has.
+    settings.ssh_deletekeys = false;
   };
 
   # networkd owns the interfaces (cloud-init writes networkd units). Disable

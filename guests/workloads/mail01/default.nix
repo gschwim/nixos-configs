@@ -247,8 +247,8 @@ in
   networking.firewall.extraInputRules = ''
     ${ipv4Rule "172.16.0.0/24" 22}
     ${ipv4Rule "172.16.4.105" 25}
-    ${ipv4Rule "172.16.0.240" 3000}
-    ${ipv4Rule "172.16.0.240" 8080}
+    ${ipv4Rule "172.16.6.240" 3000}
+    ${ipv4Rule "172.16.6.240" 8080}
     # LAN IMAP/SMTP submission during coexistence (grokhq01 + users1).
     ${ipv4Rule "172.16.0.225" 465}
     ${ipv4Rule "172.16.0.225" 587}
@@ -260,8 +260,8 @@ in
   networking.firewall.extraCommands = ''
     iptables -A nixos-fw -p tcp -s 172.16.0.0/24 --dport 22 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.4.105 --dport 25 -j nixos-fw-accept
-    iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 3000 -j nixos-fw-accept
-    iptables -A nixos-fw -p tcp -s 172.16.0.240 --dport 8080 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 172.16.6.240 --dport 3000 -j nixos-fw-accept
+    iptables -A nixos-fw -p tcp -s 172.16.6.240 --dport 8080 -j nixos-fw-accept
     # LAN IMAP/SMTP submission during coexistence (grokhq01 + users1).
     iptables -A nixos-fw -p tcp -s 172.16.0.225 --dport 465 -j nixos-fw-accept
     iptables -A nixos-fw -p tcp -s 172.16.0.225 --dport 587 -j nixos-fw-accept

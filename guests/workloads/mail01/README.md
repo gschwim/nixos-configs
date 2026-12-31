@@ -221,7 +221,7 @@ Default-deny inbound.
 
 - TCP 22 from `172.16.0.0/24`
 - TCP 25 from zimbra01 `172.16.4.105`
-- TCP 3000 and 8080 from web01 `172.16.0.240`
+- TCP 3000 and 8080 from web01 `172.16.6.240` (dmz106)
 - Public 25/465/587/993 only when `openPublicMailPorts` is true
 
 Stalwart's `/admin/` and `/account/` are reached through web01 at

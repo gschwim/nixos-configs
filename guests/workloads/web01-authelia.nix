@@ -21,9 +21,10 @@
 # Never commit any secret or password hash.
 #
 # DNS: passkey.bitrail.com CNAME cloud50.bitrail.com is already live.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 let
   secretsDir = "/etc/authelia/secrets";
+  smtpPasswordFile = config.age.secrets."web01-authelia-smtp-password".path;
   stateDir   = "/var/lib/authelia-main";
 
   securityHeaders = ''
@@ -66,7 +67,7 @@ let
       ${secretsDir}/session_secret \
       ${secretsDir}/oidc_hmac_secret \
       ${secretsDir}/oidc_issuer_private_key \
-      ${secretsDir}/smtp_password \
+      ${smtpPasswordFile} \
       ${stateDir}/users.yml
     do
       if [ ! -r "$f" ]; then
@@ -78,6 +79,19 @@ let
   '';
 in
 {
+  # agenix for this guest, same pattern as mail01: web01 has no bootstrap age
+  # key, so it decrypts with its own SSH host key (root 0600). guests/base.nix
+  # sets cloud-init ssh_deletekeys = false so that key survives instance-id
+  # changes such as re-addressing.
+  imports = [ inputs.agenix.nixosModules.default ];
+  age.identityPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
+  age.secrets."web01-authelia-smtp-password" = {
+    file  = ../../secrets/web01-authelia-smtp-password.age;
+    owner = "authelia-main";
+    group = "authelia-main";
+    mode  = "0400";
+  };
+
   # CLI on PATH so Finn can run `authelia crypto hash generate argon2` and
   # `authelia validate-config` after the first rebuild.
   environment.systemPackages = [ pkgs.authelia ];
@@ -115,7 +129,7 @@ in
     preStart = lib.mkBefore "${secretGuard}";
     # users.yml is provisioned after the unit exists; restart once it lands.
     # SMTP submission password (KeePass "Pepper Bitrail IMAP+SMTP"), provisioned outside git.
-    environment.AUTHELIA_NOTIFIER_SMTP_PASSWORD_FILE = "${secretsDir}/smtp_password";
+    environment.AUTHELIA_NOTIFIER_SMTP_PASSWORD_FILE = smtpPasswordFile;
     unitConfig.ConditionPathExists = [
       "${secretsDir}/jwt_secret"
       "${stateDir}/users.yml"
@@ -225,25 +239,22 @@ in
 
       storage.local.path = "${stateDir}/db.sqlite3";
 
-      # SMTP notifier: zimbra01 (172.16.4.105:587) authenticated submission,
-      # STARTTLS, as pepper@bitrail.com. Unauthenticated port 25 from web01
-      # failed SPF and DMARC (bitrail.com publishes p=reject), so Zimbra filed
-      # the mail as Junk (DMARC_FAIL_REJECT=9). Authelia allows only one
-      # notifier. zimbra01 presents a self-signed cert
-      # (CN=zimbra01.local, SAN=DNS:zimbra01.local, CA:FALSE), so skip_verify
-      # is set and server_name matches the cert. STARTTLS stays required
-      # (disable_require_tls / disable_starttls unset). The password is read
-      # from smtp_password via AUTHELIA_NOTIFIER_SMTP_PASSWORD_FILE (set on
-      # systemd.services.authelia-main below), never from the nix store.
+      # SMTP notifier: mail01 (172.16.6.105:587) authenticated submission,
+      # STARTTLS, username pepper@bitrail.com, sender authelia@bitrail.com
+      # (an alias of pepper@). Since 2026-12-30 web01 is in dmz106
+      # (172.16.6.240) and sends straight to mail01 in the DMZ; the old
+      # zimbra01 relay (172.16.4.105) is not reachable from the DMZ.
+      # The "authelia-mail" app password on pepper@ is restricted to
+      # 172.16.6.240 and stored agenix-encrypted in
+      # secrets/web01-authelia-smtp-password.age (recipients: web01's SSH
+      # host key, blushda, pleiades). mail01 presents a Let's Encrypt cert
+      # for email.bitrail.com, so TLS is verified against that name.
       notifier.smtp = {
-        address    = "submission://172.16.4.105:587";
+        address    = "submission://172.16.6.105:587";
         username   = "pepper@bitrail.com";
         sender     = "Authelia <authelia@bitrail.com>";
         identifier = "web01.bitrail.com";
-        tls = {
-          server_name = "zimbra01.local";
-          skip_verify = true;
-        };
+        tls.server_name = "email.bitrail.com";
       };
 
       identity_providers.oidc = {
