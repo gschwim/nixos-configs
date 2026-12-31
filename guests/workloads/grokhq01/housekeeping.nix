@@ -12,6 +12,10 @@
 #   Grok_Bot.AppImage.prev). Never blocks startup. Per Greg ("update the app first").
 { pkgs, ... }: {
   nix.gc = { automatic = true; dates = "daily"; options = "--delete-older-than 7d"; };
+  # 2026-12-30: unrooted builds of eight hosts filled / in about nine minutes.
+  # Collect unreferenced store paths during builds, between the daily GC runs.
+  nix.settings.min-free = 5 * 1024 * 1024 * 1024;  # 5 GiB: start GC
+  nix.settings.max-free = 15 * 1024 * 1024 * 1024; # 15 GiB: stop GC
   nix.optimise.automatic = true;
   nix.settings.auto-optimise-store = true;
   services.journald.extraConfig = "SystemMaxUse=500M";
