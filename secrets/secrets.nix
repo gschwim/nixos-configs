@@ -164,6 +164,11 @@ in {
   # The file holds only the token. mail01 enables ACME once this file exists.
   "mail01-cloudflare-dns-api-token.age".publicKeys = mail01ApplyAccess;
 
+  # Authelia's mail01 app password ("authelia-mail" on pepper@). web01 has no
+  # bootstrap age key; its agenix identity is its SSH host key, like mail01.
+  "web01-authelia-smtp-password.age".publicKeys =
+    allAccess ++ realKeys [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOl4FHcKKXehxVt0H3QF8dh7VzqGhmTc3rEfj8UQxmIF" ];
+
   # Per-host user keypair (CA-signed for outbound SSH from that host).
   # See modules/host.nix `my.host.management` and scripts/provision-user-key.sh.
   "users/pleiades_schwim_id_ed25519.age".publicKeys = pleiadesOnly;

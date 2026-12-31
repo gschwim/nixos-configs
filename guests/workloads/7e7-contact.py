@@ -43,6 +43,7 @@ LISTEN = E('CONTACT_LISTEN', '127.0.0.1:8790')
 SMTP_HOST = E('CONTACT_SMTP_HOST', 'smtp.bitrail.com')
 SMTP_PORT = int(E('CONTACT_SMTP_PORT', '25'))
 SMTP_TLS = E('CONTACT_SMTP_TLS', 'opportunistic')
+SMTP_TLS_SERVERNAME = E('CONTACT_SMTP_TLS_SERVERNAME', '')  # SNI / cert name when connecting by IP
 SMTP_USER = E('CONTACT_SMTP_USER', '')
 SMTP_PASSWORD_FILE = E('CONTACT_SMTP_PASSWORD_FILE', '')
 MAIL_FROM = E('CONTACT_MAIL_FROM', 'noreply@7e7.co')
@@ -147,7 +148,7 @@ def send_mail(f, ip):
     lines += ['', f['message'], '', '--', f'Sent from the contact form on www.7e7.co (client {ip}).']
     msg.set_content('\n'.join(lines))
     s = smtplib.SMTP(local_hostname=HELO, timeout=30)
-    s._host = SMTP_HOST                       # SNI / hostname for STARTTLS
+    s._host = SMTP_TLS_SERVERNAME or SMTP_HOST  # SNI / hostname for STARTTLS
     try:
         s.connect(SMTP_HOST, SMTP_PORT)
         s.ehlo()

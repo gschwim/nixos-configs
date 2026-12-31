@@ -28,11 +28,13 @@ in
 
       environment = {
         CONTACT_LISTEN      = "127.0.0.1:8790";
-        CONTACT_SMTP_HOST   = "smtp.bitrail.com";
+        # mail01 in dmz106, reached directly from web01 (also in dmz106 since
+        # 2026-12-30). The public smtp.bitrail.com is not reachable from the DMZ.
+        CONTACT_SMTP_HOST   = "172.16.6.105";
         CONTACT_SMTP_PORT   = "25";
-        # Zimbra's STARTTLS cert does not verify against the system CA bundle
-        # ("unable to get local issuer certificate"), so encrypt without verifying.
-        CONTACT_SMTP_TLS    = "opportunistic";
+        # mail01's STARTTLS cert is Let's Encrypt for email.bitrail.com, so verify it.
+        CONTACT_SMTP_TLS    = "verify";
+        CONTACT_SMTP_TLS_SERVERNAME = "email.bitrail.com";
         CONTACT_MAIL_FROM   = "noreply@7e7.co";
         CONTACT_FROM_NAME   = "7e7 website";
         CONTACT_MAIL_TO     = "schwim@7e7.co";
