@@ -5,7 +5,7 @@
 # NOTE: the box's current device (4ZCAABX, since 2026-10-17) was only added at runtime before; it is declared here and
 # appended (list merge) to the existing GS folder's device list so a rebuild keeps GS exactly as it runs now.
 # The GS folder definition itself in grokhq01-syncthing.nix is unchanged.
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 let
   box2 = "4ZCAABX-TQRGVHE-F2KAU2C-3PMDSEH-LLJNZDT-V4QN4EY-QSMOBFG-5D5MVQS";
   replicaVersioning = { type = "staggered"; params = { cleanInterval = "3600"; maxAge = "604800"; }; };  # 7 days (was 14; hourly box-snapshots already keep history)
@@ -33,13 +33,35 @@ let
     export PATH=${lib.makeBinPath [ pkgs.rsync pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.gawk pkgs.util-linux ]}
     exec 9>/run/box-snapshot.lock; flock -n 9 || exit 0
     SRC=/srv/sync; DST=/srv/box-snapshots
-    MIN_FREE_KB=$((8*1024*1024)); MIN_KEEP=3
+    MIN_FREE_KB=$((10*1024*1024)); TARGET_FREE_KB=$((12*1024*1024)); MIN_KEEP=3
     install -d -m 0700 "$DST"
     snaps(){ ls -1 "$DST" | grep -E '^20[0-9]{6}-[0-9]{4}$' | sort; }
     freekb(){ df -Pk "$DST" | awk 'NR==2{print $4}'; }
-    floor(){ # delete oldest snapshots while free < 8 GB, always keeping the newest $MIN_KEEP
-      while [ "$(freekb)" -lt "$MIN_FREE_KB" ] && [ "$(snaps | wc -l)" -gt "$MIN_KEEP" ]; do
-        o=$(snaps | head -1); echo "box-snapshot: free $(( $(freekb)/1024 )) MB < 8 GB, pruning oldest $o"; rm -rf "''${DST:?}/$o"; done; }
+    floor(){ # once free < 10 GiB, delete oldest snapshots until 12 GiB, keeping the newest $MIN_KEEP
+      [ "$(freekb)" -lt "$MIN_FREE_KB" ] || return 0
+      while [ "$(freekb)" -lt "$TARGET_FREE_KB" ] && [ "$(snaps | wc -l)" -gt "$MIN_KEEP" ]; do
+        o=$(snaps | head -1); [ -n "$o" ] || break
+        echo "box-snapshot: free $(( $(freekb)/1024 )) MB, pruning oldest $o (floor 10 GiB, target 12 GiB)"
+        rm -rf "''${DST:?}/$o"
+      done
+      if [ "$(freekb)" -lt "$MIN_FREE_KB" ]; then
+        # Snapshots cannot provide enough space; reclaim only unreferenced Nix paths.
+        # Preserve system generations and run this fallback at most every 30 minutes.
+        gcstamp=/run/box-snapshot-nix-gc
+        t=$(date +%s); last=0
+        if [ -r "$gcstamp" ]; then last=$(cat "$gcstamp" 2>/dev/null || true); fi
+        if ! [[ "$last" =~ ^[0-9]+$ ]]; then last=0; fi
+        if [ $((t-last)) -ge 1800 ]; then
+          echo "$t" > "$gcstamp" || true
+          echo "box-snapshot: still below 10 GiB free; collecting unreferenced Nix store paths"
+          timeout 10m ${config.nix.package}/bin/nix-store --gc >/dev/null 2>&1 \
+            || echo "box-snapshot: fallback Nix GC failed or timed out" >&2
+        fi
+        if [ "$(freekb)" -lt "$MIN_FREE_KB" ]; then
+          echo "box-snapshot: WARNING free $(( $(freekb)/1024 )) MB is still below 10 GiB; $(snaps | wc -l) snapshots kept (minimum $MIN_KEEP)" >&2
+        fi
+      fi
+    }
     dedupe(){
       install -d -m 0700 /var/lib/box-snapshot-dedupe
       BOX_DEDUPE_CACHE=/var/lib/box-snapshot-dedupe/snapshots.json ${dedupeScript} snapshots \
@@ -47,11 +69,17 @@ let
       runuser -u syncthing -- ${dedupeScript} versions \
         || echo "box-snapshot: version deduplication failed; continuing" >&2
     }
+    if [ "''${1:-}" = "--prune-only" ]; then
+      floor
+      exit 0
+    fi
     now=$(date +%Y%m%d-%H%M)
     prev=$(snaps | tail -1 || true); [ -n "$prev" ] && prev="$DST/$prev"
     tmp="$DST/.inprogress-$now"; rm -rf "$DST"/.inprogress-*
     trap 'rm -rf "$tmp"' EXIT   # never leave a half-written snapshot behind (e.g. on ENOSPC)
-    # Reclaim duplicate backup content before considering the free-space floor.
+    # Enforce the floor first, in case deduplication is slow or the disk is already full.
+    floor
+    # Reclaim duplicate backup content before considering the free-space floor again.
     dedupe
     floor
     ignore_existing=
@@ -137,6 +165,15 @@ in {
   systemd.services.box-snapshot = {
     description = "Hourly hardlink snapshot of the grokbot-box replica";
     serviceConfig = { Type = "oneshot"; ExecStart = snapScript; Nice = 10; IOSchedulingClass = "idle"; };
+  };
+  # A large build can fill the disk between hourly snapshots.
+  systemd.services.box-snapshot-floor = {
+    description = "Enforce the grokhq01 free-space floor by pruning old box snapshots";
+    serviceConfig = { Type = "oneshot"; ExecStart = "${snapScript} --prune-only"; Nice = 10; };
+  };
+  systemd.timers.box-snapshot-floor = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "*:0/5"; AccuracySec = "30s"; };
   };
   systemd.timers.box-snapshot = {
     wantedBy = [ "timers.target" ];

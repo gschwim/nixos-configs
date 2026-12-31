@@ -77,3 +77,9 @@ runs: no exit node, no advertised routes, `RouteAll=false`, `RunSSH=false`.
 The hourly box-snapshot job hardlinks identical files within snapshots and, separately, within Syncthing historical .stversions directories. It never hardlinks snapshots to the live replica. When identical snapshot files had different modification times, each snapshot records the originals in .box-dedupe-mtimes.json. After copying a snapshot elsewhere, run: python3 guests/workloads/grokhq01/box-snapshot-dedupe.py restore-mtimes SNAPSHOT RESTORED_COPY
 
 zepp-compress.service compresses older Zepp JSON and CSV exports to verified .gz files and keeps the newest day uncompressed.
+
+## Low disk space
+
+Nix starts garbage collection during builds when free space falls below 5 GiB and collects until 15 GiB are free. The scheduled Nix GC remains daily at midnight and deletes generations older than 7 days.
+
+The hourly box-snapshot job and a separate five-minute check start pruning old snapshots when free space falls below 10 GiB. They prune toward 12 GiB, always keeping the three newest snapshots. If space is still low, they collect unreferenced Nix store paths, at most once every 30 minutes, without deleting system generations.
