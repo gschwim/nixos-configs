@@ -95,5 +95,10 @@
   #     "interface-name:<wired-nic>" "interface-name:<wired-nic>.100" "interface-name:<wired-nic>.104" "interface-name:<wired-nic>.106"
   #   ];
 
+  # IT deployment access, using the existing it key in lib/users.nix.
+  my.users.extra = [ "it" ];
+  users.users.it.extraGroups = [ "wheel" ];
+  nix.settings.trusted-users = [ "root" "@wheel" ];
+
   system.stateVersion = "25.11";
 }

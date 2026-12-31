@@ -55,7 +55,10 @@
   # Key-only account, so sudo can't prompt for a password.
   security.sudo.extraRules = [
     { users = [ "finn" ]; commands = [ { command = "ALL"; options = [ "NOPASSWD" ]; } ]; }
+    { users = [ "it" ]; commands = [ { command = "ALL"; options = [ "NOPASSWD" ]; } ]; }
   ];
+
+  nix.settings.trusted-users = [ "it" ];
 
   services.openssh.settings.PermitRootLogin = "no";
 }

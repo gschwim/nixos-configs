@@ -233,10 +233,11 @@ in
 
   my.services.docker.enable = false;
 
-  # admins (schwim) from the catalog default, plus Finn (deploy/sudo) and
-  # Ferb, matching web01. Base already carries the fleet admin SSH keys.
+  # admins (schwim) from the catalog default, plus Finn and IT (deploy/sudo)
+  # and Ferb, matching web01. Base already carries the fleet admin SSH keys.
   my.users.sets  = [ "admins" ];
-  my.users.extra = [ "finn" "ferb" ];
+  my.users.extra = [ "finn" "ferb" "it" ];
+  users.users.it.extraGroups = [ "wheel" ];
 
   # Default-deny inbound. SSH is not opened globally.
   services.openssh.openFirewall = false;
