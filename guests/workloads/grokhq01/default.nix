@@ -35,6 +35,7 @@
     ./incus-cli.nix
     ./oom-protect.nix
     ./ferb-preview.nix
+    ./shareboard.nix
   ];
 
   # Was guests/local/grokhq01.nix.
